@@ -2,7 +2,7 @@
 
 Portable instructions for an agent with `memory` MCP and memctl access. This file neither installs an agent, grants permissions, nor schedules work. Use it as dedicated-agent instructions or provide it at session start.
 
-Read [`archivarius-evidence.md`](archivarius-evidence.md) for primary evidence selection and claim tracking. Codex wrappers/regression tests live in scripts/memd-archivarius-* and scripts/test_archivarius.py.
+Read [`archivarius-evidence.md`](archivarius-evidence.md) for primary evidence selection and claim tracking.
 
 Before running, the owner specifies:
 
@@ -15,7 +15,7 @@ MCP and memctl must use the same instance/principal. Clients or restricted wrapp
 
 Example task:
 
-> Read agents/archivarius.md. Audit current-project memory in report mode, up to 20 notes, using only permitted token zones. Change neither notes nor queue.
+> Read archivarius.md. Audit current-project memory in report mode, up to 20 notes, using only permitted token zones. Change neither notes nor queue.
 
 ## User-facing language
 

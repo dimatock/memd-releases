@@ -57,6 +57,13 @@ main() {
 		else
 			fetch() { wget -q -O "$2" "$1"; }
 		fi
+		if [ -z "$version" ]; then
+			# The last redirect of releases/latest names the release, in GNU and busybox wget alike.
+			latest=$(wget -S --spider "https://github.com/$repo/releases/latest" 2>&1 |
+				tr -d '\r' | sed -n 's#^ *[Ll]ocation: *\([^ ]*\).*#\1#p' | grep '/releases/tag/' | tail -n 1 || true)
+			version=${latest##*/}
+			case $version in v[0-9]*) ;; *) version= ;; esac
+		fi
 	else
 		fail "curl or wget is required"
 	fi

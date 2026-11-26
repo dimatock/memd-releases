@@ -53,7 +53,8 @@ codex plugin marketplace add dimatock/memd-releases
 codex plugin add memd@memd
 ```
 
-Restart Codex and invoke `$memd:setup` in a project folder. Codex checks the
+Restart Codex and invoke `$memd:setup` in a project folder; its procedure is
+written for Codex on macOS. Codex checks the
 marketplace for updates when it starts; `codex plugin marketplace upgrade memd`
 does it at once.
 
@@ -66,6 +67,29 @@ codex plugin remove memd@memd-local
 codex plugin marketplace remove memd-local
 rm -rf ~/.local/share/memd/memd-codex
 ```
+
+To let Codex read the revisions of a note without asking each time, install the
+`memd-review-versions` wrapper from the release of your memctl and allow it in
+`~/.codex/rules/memd-read-only.rules`. It runs only `memctl versions` with a
+note name, `--scope` and `--show`, never `--restore` or `--purge`:
+
+```sh
+v=$(memctl version | awk 'NR == 1 {print $2}')
+cd "$(mktemp -d)"
+for f in memd-review-versions memd-review-versions.sha256; do
+  curl -fsSLO "https://github.com/dimatock/memd-releases/releases/download/$v/$f"
+done
+echo "$(cat memd-review-versions.sha256)  memd-review-versions" | shasum -a 256 -c - &&
+  install -m 0755 memd-review-versions ~/.local/bin/memd-review-versions
+mkdir -p ~/.codex/rules
+cat >> ~/.codex/rules/memd-read-only.rules <<'EOF'
+prefix_rule(pattern=["memctl", "review", ["queue", "show"]], decision="allow")
+prefix_rule(pattern=["memctl", "status"], decision="allow")
+prefix_rule(pattern=["memd-review-versions"], decision="allow")
+EOF
+```
+
+The wrapper needs Bash. Restart Codex to load the rules.
 
 ## Versions
 
