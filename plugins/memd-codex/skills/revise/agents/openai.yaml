@@ -1,0 +1,5 @@
+interface:
+  display_name: "memd: Memory corrections"
+  short_description: "Apply confirmed fixes to memd project memory."
+policy:
+  allow_implicit_invocation: false

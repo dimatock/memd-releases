@@ -1,0 +1,11 @@
+{
+  "name": "memd",
+  "version": "0.12.1",
+  "description": "Project onboarding and shared memory review for memd",
+  "license": "LicenseRef-Proprietary",
+  "homepage": "https://github.com/dimatock/memd-releases",
+  "author": {
+    "name": "dimatock",
+    "url": "https://github.com/dimatock"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "memd",
+  "version": "0.12.1",
+  "description": "Project onboarding and memory review for memd in Codex",
+  "author": {
+    "name": "dimatock"
+  },
+  "homepage": "https://github.com/dimatock/memd-releases",
+  "repository": "https://github.com/dimatock/memd-releases",
+  "license": "LicenseRef-Proprietary",
+  "skills": "./skills/"
+}

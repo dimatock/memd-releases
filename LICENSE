@@ -1,0 +1,41 @@
+memd client license
+
+Copyright (c) 2026 Dmitrii Tokarev and Dmitry Beketov. All rights reserved.
+
+This license covers the memctl binaries, the memd plugins for Claude Code and
+Codex, and the other files published in the dimatock/memd-releases repository
+and its releases (the "Software"). The source code of memd is not published
+and is not licensed here.
+
+1. Use. You may download, install and use the Software free of charge, on any
+   number of machines, for personal or business purposes, to work with a memd
+   server. An organization may store copies of the Software in an internal
+   repository, distribute them within the organization and install them on its
+   machines, provided that each copy includes this license and preserves all
+   copyright and third-party notices.
+
+2. Plugin files. You may change the plugin files for your own use.
+
+3. Restrictions. Except as this license or applicable law allows, you may not:
+   a. publish, distribute, sublicense, sell or rent the Software or changed
+      copies of it; linking to this repository is allowed;
+   b. decompile, disassemble or otherwise reverse engineer the binaries,
+      except to the extent applicable law expressly permits it despite this
+      restriction.
+
+4. GitHub. This license does not limit the rights that the GitHub Terms of
+   Service give GitHub users to view and fork this repository on GitHub.
+
+5. Third-party components. The binaries contain third-party components under
+   their own licenses, listed in THIRD_PARTY_NOTICES.
+
+6. Termination. This license ends automatically if you break its terms. The
+   copyright holders may release later versions under different terms.
+
+7. No warranty. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+   EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO
+   EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES
+   OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+   ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+   DEALINGS IN THE SOFTWARE.

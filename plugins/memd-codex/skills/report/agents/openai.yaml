@@ -1,0 +1,5 @@
+interface:
+  display_name: "memd: Memory audit"
+  short_description: "Read-only memd archivarius report for a project directory."
+policy:
+  allow_implicit_invocation: false

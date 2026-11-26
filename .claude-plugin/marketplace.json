@@ -1,0 +1,17 @@
+{
+  "name": "memd",
+  "owner": {
+    "name": "dimatock"
+  },
+  "metadata": {
+    "description": "memd plugins for Claude Code",
+    "version": "0.12.1"
+  },
+  "plugins": [
+    {
+      "name": "memd",
+      "source": "./plugins/memd",
+      "description": "Project onboarding and shared memory review for memd"
+    }
+  ]
+}

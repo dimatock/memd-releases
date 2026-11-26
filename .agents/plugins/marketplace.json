@@ -1,0 +1,20 @@
+{
+  "name": "memd",
+  "interface": {
+    "displayName": "memd"
+  },
+  "plugins": [
+    {
+      "name": "memd",
+      "source": {
+        "source": "local",
+        "path": "./plugins/memd-codex"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
