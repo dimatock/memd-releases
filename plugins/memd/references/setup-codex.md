@@ -20,6 +20,10 @@ The helper reads the token from the machine's memctl configuration at connection
 
 For readOnly, set enabled_tools to permitted read tools from `memctl status` and remove memory_forget settings: this list is what keeps the project to reading, since the machine's one token may write for other projects and the server refuses nothing the token allows. For a writable contract, an enabled_tools list without the write tools keeps the project from writing: show it and widen it only on the user's confirmation. Preserve stricter project restrictions.
 
+After applying the approved memory entry, run `memctl setup-codex-review --dir <absolute-project-folder>`. Include this step on repeated setup, including projects already connected with no migration or extraction work pending. The command uses the existing project contract and installs the `memd_review` stdio server in that project's TOML. It enables `review_queue`, `review_versions` and `review_fragment` with `default_tools_approval_mode = "writes"`, or preserves a narrower allowlist, disabled tools and stronger approval settings already present. The command writes no credentials. It does not need a connection to memd.
+
+If setup reports a different authorization source, show the proposed move to the contract server and the shared machine login. Keep the existing memory entry and pause review setup until the user confirms that move. After confirmation, replace the previous authorization source by key without opening or printing its value, preserve the memory tool policies, and rerun `setup-codex-review`. Both MCP servers then use the machine login for the contract server, even if the shell exports a different memd login.
+
 Project config loads only for trusted folders. Ask the user to accept trust on opening or update only [projects."<actual-absolute-path>"] with trust_level = "trusted" in user ~/.codex/config.toml. Never create global [mcp_servers.memory]. Validate TOML before starting the new session; check its syntax only and never run the helper command: it prints the token.
 
 ## An older setup
@@ -61,5 +65,7 @@ If project memctl hooks are absent, add only project .codex/hooks.json entries, 
 The new session must trust project hooks. Verify loading/status; test extraction only on an agreed conversation in this project. Never use a global pending sweep for verification.
 
 Return to shared project-instruction/verification steps, then perform [migration and project memory switch](setup-memory.md). Change features.memories and memories.use_memories/generate_memories only at transition completion in the same project TOML. Preserve user configuration. Old-session tools do not prove new-project connectivity. Empty reads are valid; create/delete no test notes. For unauthorized, run `memctl status` in the project folder: it names a missing or refused token. Bearer tokens need no codex mcp login OAuth flow.
+
+In the new trusted Codex session, verify `memd_review` with `review_queue`. If an existing item has available evidence, read its revisions and request one matching fragment. Use the existing Codex approval settings. Report an intentionally disabled tool or a missing local transcript as such.
 
 Sources: [MCP](https://learn.chatgpt.com/docs/extend/mcp?surface=cli), [project trust](https://learn.chatgpt.com/docs/config-file/config-basic), [hooks](https://learn.chatgpt.com/docs/hooks).

@@ -39,6 +39,18 @@ Report mode permits reads and proposals only. Do not call memory_save/forget, re
 
 Apply mode permits proven corrections and description improvements in allowed zones, preserving facts/metadata, and review marks for verified revisions. It does not authorize deletion, zone moves, history reset, token administration, extraction, or messaging. Never rewrite foreign notes or revisions without accessible primary evidence.
 
+## Codex plugin review MCP
+
+When invoked through the Codex plugin's report or revise skill, take the exact project and zone from the connected folder's `.memd/config.json`. Confirm that `memory` and `memd_review` belong to this session's project. Use `memory_list` with that project and zone and `memory_get` with explicit scope for current notes. Check the returned project and revision before writing. If the contract says `readOnly`, limit the audit to reads.
+
+Follow the verification order below with these replacements for its CLI reads:
+
+- `review_queue` already intersects the caller's queue with the selected project index. Read it once per phase and report its in-scope count. The total across zones and projects is unavailable.
+- `review_versions` takes `note` and optionally an archive `seq`. Read the list once per note and fetch only the archive sequences needed as evidence.
+- `review_fragment` takes `note`, literal `grep`, optional `around` and either `session` or `since` and `until` (up to seven UTC dates). With a session it defaults to conversation text. Use `kind: "tool_output"` for recorded output. For tool input, search by dates with `kind: "tool_input"` to find call labels, then pass the exact `call_id`. Date-range searches use the project's authorized sessions, including sessions that are not the note's source.
+- Record `missing_local_transcript`, `no_match` and access errors separately. In a date-range search, check the missing, incomplete and truncated counts. If the MCP is unavailable, report the evidence gap and leave affected claims open. Do not retry these reads through shell or request shell escalation.
+- In the Codex plugin, applying a correction and marking an unchanged note reviewed are separate actions. Run `review done` only with separate user permission for the verified note and revision.
+
 ## Verification order
 
 1. Run memctl status from the project folder. Verify principal, zones, and MCP consistency. Unknown connection correspondence blocks writes; report it. Do not reconfigure missing tools. Preserve explicit keys from status (`project … (configured)`) or .memd/config.json and compare project instructions. Resolve conflicts before reading notes; never override explicit keys (including legacy ~/ keys) with origin/path. Without explicit settings, use project rules; an empty result does not authorize broader selection.
