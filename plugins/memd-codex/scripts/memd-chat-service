@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""Install and inspect the private Chat tunnel without reading credentials."""
+
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import platform
+import plistlib
+import re
+import stat
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+LABEL = "local.memd-chat-tunnel"
+
+
+class SetupError(ValueError):
+    pass
+
+
+def private(path, directory=False):
+    info = path.lstat()
+    kind = stat.S_ISDIR if directory else stat.S_ISREG
+    mode = 0o700 if directory else 0o600
+    if not kind(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != mode:
+        raise SetupError(f"{path}: expected your {'directory' if directory else 'file'} with mode {mode:04o}")
+
+
+def connection(state):
+    private(state, directory=True)
+    path = state / "connection.json"
+    private(path)
+    data = json.loads(path.read_text())
+    if not isinstance(data, dict) or any(not isinstance(data.get(key), str) for key in ("server", "principal", "default_scope", "authorization_file")):
+        raise SetupError("invalid connection metadata; run memctl prepare-chat")
+    server = data["server"]
+    url = urllib.parse.urlsplit(server)
+    if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password or url.query or url.fragment:
+        raise SetupError("invalid connection server; run memctl prepare-chat")
+    if data["default_scope"] != "user:" + data["principal"]:
+        raise SetupError("Chat requires the principal's personal zone")
+    auth = state / "credentials/memd-authorization.header"
+    if data["authorization_file"] != str(auth):
+        raise SetupError("connection credential path belongs to another directory")
+    private(auth.parent, directory=True)
+    private(auth)
+    return data
+
+
+def configuration(state, client, tunnel, key):
+    if not re.fullmatch(r"tunnel_[a-zA-Z0-9]+", tunnel):
+        raise SetupError("use the complete tunnel_... ID")
+    if not client.is_absolute() or not client.resolve().is_relative_to(state.resolve()) or client.is_symlink() or not client.is_file() or not os.access(client, os.X_OK):
+        raise SetupError("install the verified executable inside the stable state directory first")
+    if key != state / "credentials/openai-runtime.key":
+        raise SetupError("use credentials/openai-runtime.key inside the state directory")
+    data = connection(state)
+    private(key)
+    args = [str(client), "run", "--control-plane.tunnel-id", tunnel,
+            "--control-plane.api-key", "file:" + str(key),
+            "--mcp.server-url", data["server"].rstrip("/") + "/mcp",
+            "--mcp.oauth-discovery", "disabled",
+            "--mcp.extra-headers", "Authorization: file:" + data["authorization_file"],
+            "--mcp.discovery-extra-headers", "Authorization: file:" + data["authorization_file"],
+            "--mcp.extra-headers", "X-Memd-Default-Scope: " + data["default_scope"],
+            "--health.listen-addr", "127.0.0.1:0",
+            "--health.url-file", str(state / "health.url")]
+    return {"Label": LABEL, "ProgramArguments": args, "RunAtLoad": True,
+            "KeepAlive": True, "ThrottleInterval": 30, "Umask": 0o077,
+            "StandardOutPath": str(state / "tunnel.log"),
+            "StandardErrorPath": str(state / "tunnel-error.log")}
+
+
+def run(*args):
+    # Subprocess output may contain upstream errors; expose only our bounded status.
+    return subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+
+
+def write_private(path, data):
+    if path.exists() or path.is_symlink():
+        private(path)
+    fd, temporary = tempfile.mkstemp(prefix=".chat-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as output:
+            output.write(data)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def install(state, agent, config):
+    if agent.exists() or agent.is_symlink():
+        private(agent)
+        if plistlib.loads(agent.read_bytes()) != config:
+            raise SetupError("existing LaunchAgent differs; inspect it before changing this connection")
+        return False
+    if run("launchctl", "print", f"gui/{os.getuid()}/{LABEL}").returncode == 0:
+        raise SetupError("a service with this label is already loaded; inspect it before installing")
+    agent.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for name in ("tunnel.log", "tunnel-error.log"):
+        path = state / name
+        if path.exists() or path.is_symlink():
+            private(path)
+        else:
+            write_private(path, b"")
+    write_private(agent, plistlib.dumps(config))
+    return True
+
+
+def start(agent, restart=False):
+    target = f"gui/{os.getuid()}/{LABEL}"
+    result = run("launchctl", "print", target)
+    loaded = result.returncode == 0
+    if loaded and not re.search(rb"^\s*path = " + re.escape(os.fsencode(agent)) + rb"\s*$", result.stdout, re.M):
+        raise SetupError("loaded service belongs to another plist; inspect it before starting")
+    if not loaded:
+        if run("launchctl", "bootstrap", f"gui/{os.getuid()}", str(agent)).returncode:
+            raise SetupError("service registration failed; inspect LaunchAgent and session permissions")
+    elif restart:
+        if run("launchctl", "kickstart", "-k", target).returncode:
+            raise SetupError("service restart failed; inspect session permissions")
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def health_url(state):
+    path = state / "health.url"
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("health address not available")
+    url = urllib.parse.urlsplit(path.read_text().strip())
+    if url.scheme != "http" or url.hostname != "127.0.0.1" or not url.port or url.username or url.password or url.query or url.fragment:
+        raise ValueError("health address must be loopback HTTP")
+    return f"http://127.0.0.1:{url.port}"
+
+
+def get(url, as_json=False):
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    with opener.open(url, timeout=2) as response:
+        return json.loads(response.read(65536)) if as_json else response.status == 200
+
+
+def poll_ok(component):
+    if not isinstance(component, dict) or component.get("schema_version") != 1 or component.get("status") != "ok":
+        return False
+    details = component.get("details", {})
+    if not isinstance(details, dict) or details.get("consecutive_failures") != 0:
+        return False
+    try:
+        success = datetime.fromisoformat(details["last_success"].replace("Z", "+00:00"))
+        age = (datetime.now(timezone.utc) - success).total_seconds()
+        return -5 <= age <= 90
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
+def status(state, agent):
+    report = {"service_loaded": False, "service_running": False, "ready": False, "polling": False,
+              "chat_verified": False}
+    result = run("launchctl", "print", f"gui/{os.getuid()}/{LABEL}")
+    report["service_loaded"] = result.returncode == 0
+    if not report["service_loaded"]:
+        report["next_action"] = "install"
+        return report
+    report["service_running"] = bool(re.search(rb"^\s*state = running\s*$", result.stdout, re.M))
+    if not report["service_running"]:
+        report["next_action"] = "inspect_service"
+        return report
+    try:
+        private(agent)
+        argv = plistlib.loads(agent.read_bytes())["ProgramArguments"]
+        if argv[argv.index("--health.url-file") + 1] != str(state / "health.url"):
+            raise ValueError("different state directory")
+        if not re.search(rb"^\s*path = " + re.escape(os.fsencode(agent)) + rb"\s*$", result.stdout, re.M):
+            raise ValueError("different LaunchAgent")
+    except (OSError, ValueError, KeyError, TypeError, IndexError, plistlib.InvalidFileException):
+        report["next_action"] = "inspect_service"
+        return report
+    try:
+        base = health_url(state)
+        report["ready"] = get(base + "/readyz")
+        report["polling"] = poll_ok(get(base + "/health/control-plane", as_json=True))
+    except (OSError, ValueError, TypeError, urllib.error.URLError):
+        pass
+    report["next_action"] = "verify_chat" if report["ready"] and report["polling"] else "inspect_health"
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=("install", "status", "restart"))
+    parser.add_argument("--state-dir", type=Path, default=Path.home() / ".local/share/memd/chatgpt-tunnel")
+    parser.add_argument("--client", type=Path)
+    parser.add_argument("--tunnel-id")
+    parser.add_argument("--wait", type=int, default=0, help="wait up to 45 seconds for readiness and polling")
+    args = parser.parse_args()
+    if platform.system() != "Darwin":
+        parser.error("this service helper requires macOS")
+    if not args.state_dir.is_absolute() or not 0 <= args.wait <= 45:
+        parser.error("use an absolute state directory and --wait from 0 to 45")
+    agent = Path.home() / "Library/LaunchAgents" / (LABEL + ".plist")
+    try:
+        if args.action == "install":
+            if not args.client or not args.tunnel_id:
+                parser.error("install requires --client and --tunnel-id")
+            config = configuration(args.state_dir, args.client, args.tunnel_id,
+                                   args.state_dir / "credentials/openai-runtime.key")
+            install(args.state_dir, agent, config)
+            start(agent)
+        elif args.action == "restart":
+            private(agent)
+            existing = plistlib.loads(agent.read_bytes())
+            argv = existing["ProgramArguments"]
+            tunnel = argv[argv.index("--control-plane.tunnel-id") + 1]
+            expected = configuration(args.state_dir, Path(argv[0]), tunnel,
+                                     args.state_dir / "credentials/openai-runtime.key")
+            if existing != expected:
+                raise SetupError("existing LaunchAgent differs; inspect it before restarting")
+            start(agent, restart=True)
+        deadline = time.monotonic() + args.wait
+        while True:
+            report = status(args.state_dir, agent)
+            if report["next_action"] == "verify_chat" or time.monotonic() >= deadline:
+                break
+            time.sleep(min(2, max(0, deadline - time.monotonic())))
+        print(json.dumps(report))
+        return 0 if report["next_action"] == "verify_chat" else 2
+    except (OSError, ValueError, KeyError, TypeError, IndexError, plistlib.InvalidFileException, subprocess.TimeoutExpired) as error:
+        # Never reflect malformed metadata, subprocess output or exception values.
+        print(json.dumps({"ready": False, "error": str(error) if isinstance(error, SetupError) else type(error).__name__,
+                          "next_action": "check_local_files_and_permissions"}))
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

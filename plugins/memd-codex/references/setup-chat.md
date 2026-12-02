@@ -4,6 +4,30 @@ This procedure connects ordinary desktop Chat to an existing memd server through
 OpenAI Secure MCP Tunnel. It is a private connection, not public marketplace
 publication. It does not configure project extraction or replace project setup.
 
+## User experience
+
+Run setup as one resumable operation. Tell the user the current stage and the
+next required action; keep terminal commands, paths and diagnostics in tool calls
+unless the user must execute them. Recheck saved resources on every invocation.
+Continue completed local steps automatically instead of asking for approval again.
+
+Use available browser tools to inspect and fill non-secret OpenAI forms. When a
+sign-in, secret display or confirmation needs the user, use the browser's supported
+handoff and resume after they return control. With no browser access, disclose one
+form at a time using the field guides below. Never request screenshots containing
+revealed keys. Complete independent local preparation while awaiting user input.
+
+The normal personal flow needs only a runtime key. Create the tunnel through the
+dashboard; do not make a new user create an additional admin key just to automate
+that form. If the user already has an authorized administrative setup and requests
+API provisioning, inspect the installed client's `admin tunnels` help and reuse it.
+Keep admin credentials out of the runtime and apply the same secret-input rules.
+
+Report these stages in the user's language: prerequisites, local preparation,
+OpenAI connection, Chat verification. Show only remaining user actions. Creating
+the tunnel/key and adding the Chat plugin are separate forms, not three completed
+connections. No OAuth server is required for this setup.
+
 ## 1. Discover and reuse
 
 ### Permissions checkpoint
@@ -90,6 +114,16 @@ Inspect the existing `local.memd-chat-tunnel` LaunchAgent and non-secret
 `~/.local/share/memd/chatgpt-tunnel/connection.json`, when present. Read only
 metadata, service status and health endpoints. Reuse compatible resources; stop
 on conflicting server, principal or tunnel identity rather than overwriting them.
+Use the packaged [service helper](../scripts/memd-chat-service) for a bounded
+non-secret status report:
+
+```text
+python3 ABSOLUTE_PLUGIN_DIR/scripts/memd-chat-service status --state-dir ABSOLUTE_STATE_DIR
+```
+
+An exit 2 with `next_action: install` is expected before first installation. If
+the service is healthy, reuse it and continue at Chat verification. Do not request
+a new runtime key or recreate a tunnel just because setup was invoked again.
 
 Review current official [tunnel setup](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
 and the installed client's `help quickstart`. Use available OpenAI connectors
@@ -184,37 +218,58 @@ exist. Credential values have never appeared in chat, argv, manifests or logs.
 
 ## 3. Start the persistent connection
 
-Construct the client's arguments from the non-secret metadata returned above:
-
-```text
-run
---control-plane.tunnel-id TUNNEL_ID
---control-plane.api-key file:OPENAI_KEY_PATH
---mcp.server-url SERVER/mcp
---mcp.oauth-discovery disabled
---mcp.extra-headers Authorization: file:MEMD_AUTHORIZATION_PATH
---mcp.discovery-extra-headers Authorization: file:MEMD_AUTHORIZATION_PATH
---mcp.extra-headers X-Memd-Default-Scope: PERSONAL_SCOPE
---health.listen-addr 127.0.0.1:0
---health.url-file STATE_DIR/health.url
-```
-
-Each header value is one argv item; generate a plist with `plistlib` rather than
-shell-interpolating values. Create a per-user LaunchAgent named
-`local.memd-chat-tunnel` with the stable binary, these arguments, RunAtLoad,
-KeepAlive, ThrottleInterval 30 and Umask 077. Keep state/credentials directories
-0700 and credential/log/plist files 0600. Validate with `plutil -lint`. Preserve an
-existing compatible service and its credentials; apply only necessary changes.
 Stop a known foreground client before starting the service; identify its exact
 executable and PID from the loopback health port instead of using broad pkill.
 
-Check `launchctl print`, `/readyz` and `/health/control-plane`. Ready alone is not
-enough: require a successful poll and no authentication failure. Read the client's
+Install and start the service with the packaged helper, using the verified client
+already installed inside the state directory and the complete tunnel ID:
+
+```text
+python3 ABSOLUTE_PLUGIN_DIR/scripts/memd-chat-service install --state-dir ABSOLUTE_STATE_DIR --client ABSOLUTE_CLIENT_PATH --tunnel-id TUNNEL_ID --wait 45
+```
+
+Store the runtime key at `STATE_DIR/credentials/openai-runtime.key` with the key
+helper. `connection.json` and the memd authorization file come from `prepare-chat`.
+The service helper reads metadata and file permissions, never credential values.
+It generates argv with file references, private logs and a private LaunchAgent
+with RunAtLoad/KeepAlive, preserving an identical existing plist. A different
+configuration or unsafe credential permissions stops installation without
+overwriting the existing connection. Inspect the conflict before choosing a repair;
+do not remove the service or credentials automatically to force setup through.
+
+The helper returns JSON and exits 0 only for a running LaunchAgent, `/readyz` 200,
+and a successful poll within 90 seconds with no consecutive failures. It waits at
+most the requested interval (plus bounded local requests); exit 2 means unfinished,
+not an instruction to reinstall. Unknown health schemas remain unverified. It
+never marks Chat verified merely because transport works.
+
+| `next_action` | Agent action |
+| --- | --- |
+| `install` | Finish missing prerequisites and run installation; preserve existing resources. |
+| `inspect_service` | Inspect bounded launchctl state and private logs for a stopped or restarting process. |
+| `inspect_health` | Read bounded MCP/control-plane health. For observed 401/403, verify runtime-key expiry and Tunnels Read + Use; renew only when needed. For network failures, check reachability. Preserve resources during transient failures. |
+| `check_local_files_and_permissions` | Resolve the reported missing file, permission or identity conflict before retrying. |
+| `verify_chat` | Continue with the real Chat calls below. |
+
+Read the client's
 server initialization event for memd identity/version. Keep raw HTTP logging off.
 An initial demo stub is optional when isolating a connection problem, not an
 obligatory user step. Mac sleep, shutdown, network loss and key expiry stop access.
 
 Done: the persistent runtime is running, ready and polling the intended tunnel.
+
+### Renew an expired runtime key
+
+Keep the tunnel, memd login and Chat plugin. Open the runtime-key form above and
+capture the replacement with `memd-chat-key --file ABSOLUTE_STATE_DIR/credentials/openai-runtime.key --replace`
+in the user's interactive terminal. Then run:
+
+```text
+python3 ABSOLUTE_PLUGIN_DIR/scripts/memd-chat-service restart --state-dir ABSOLUTE_STATE_DIR --wait 45
+```
+
+The explicit restart reloads the file-backed key. Check the returned status and
+make a real Chat call before reporting renewal complete.
 
 ## 4. Connect and verify Chat
 

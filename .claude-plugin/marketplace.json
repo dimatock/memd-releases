@@ -5,7 +5,7 @@
   },
   "metadata": {
     "description": "memd plugins for Claude Code",
-    "version": "0.14.7"
+    "version": "0.14.8"
   },
   "plugins": [
     {

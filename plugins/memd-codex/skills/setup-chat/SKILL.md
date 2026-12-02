@@ -12,6 +12,9 @@ Prepare the local connection automatically. Reuse an existing tunnel, plugin,
 machine memd login and compatible service. Ask the user only for choices and
 steps that the available tools cannot perform. Keep credentials inside local
 programs or hidden terminal input; return only non-secret status and paths.
+Use the packaged service helper for installation, status and key-renewal restart.
+Treat repeated invocation as resume: show only remaining user actions, inspect
+and fill non-secret browser forms when tools permit, and reuse healthy resources.
 
 Check the session's local execution and approval capabilities first. A sandbox
 denial alone is not a connection failure: follow the procedure's permissions
