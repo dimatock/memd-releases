@@ -13,5 +13,13 @@ machine memd login and compatible service. Ask the user only for choices and
 steps that the available tools cannot perform. Keep credentials inside local
 programs or hidden terminal input; return only non-secret status and paths.
 
+Check the session's local execution and approval capabilities first. A sandbox
+denial alone is not a connection failure: follow the procedure's permissions
+checkpoint, requesting narrowly scoped access when the host permits it.
+Report the preflight verdict before installing a client, exporting credentials,
+asking for an OpenAI key or changing autostart. Stop blocked setup at this gate.
+When desktop Work is blocked, include the procedure's concrete Terminal/iTerm
+steps and quoted Codex CLI command in the final answer, subject to managed policy.
+
 Completion requires a real Chat tool call, a server-confirmed note write in the
 intended zone, and a healthy persistent client. Report unverified steps separately.

@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Probe Chat setup prerequisites without reading credentials or installing files."""
+
+import argparse
+import json
+from pathlib import Path
+import platform
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def failure(error):
+    cause = error.reason if isinstance(error, urllib.error.URLError) else error
+    return {"ok": False, "error": type(cause).__name__, "errno": getattr(cause, "errno", None)}
+
+
+def writable(directory):
+    created = []
+    try:
+        missing = []
+        parent = directory
+        while not parent.exists():
+            missing.append(parent)
+            parent = parent.parent
+        for path in reversed(missing):
+            path.mkdir(mode=0o700)
+            created.append(path)
+        with tempfile.TemporaryFile(dir=directory) as probe:
+            probe.write(b"preflight")
+            probe.flush()
+        return {"ok": True}
+    except OSError as error:
+        return failure(error)
+    finally:
+        for path in reversed(created):
+            try:
+                path.rmdir()
+            except OSError:
+                pass  # Keep any files another process created during the probe.
+
+
+def network(server):
+    try:
+        opener = urllib.request.build_opener(NoRedirect())
+        with opener.open(server.rstrip("/") + "/healthz", timeout=5) as response:
+            return {"ok": response.status == 200, "http_status": response.status}
+    except urllib.error.HTTPError as error:
+        return {"ok": False, "http_status": error.code}
+    except (OSError, urllib.error.URLError) as error:
+        return failure(error)
+
+
+def check(server, home):
+    if platform.system() != "Darwin":
+        return {"ready": False, "checks": {"macos": {"ok": False}},
+                "approval_capability": "inspect_host_context"}
+    checks = {
+        "macos": {"ok": True},
+        "memd_network": network(server),
+        "state_write": writable(home / ".local/share/memd/chatgpt-tunnel"),
+        "launchagent_write": writable(home / "Library/LaunchAgents"),
+    }
+    return {
+        "ready": all(value["ok"] for value in checks.values()),
+        "checks": checks,
+        "approval_capability": "inspect_host_context",
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--server", required=True)
+    args = parser.parse_args()
+    url = urllib.parse.urlsplit(args.server)
+    if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password or url.query or url.fragment:
+        parser.error("use the memd base HTTP(S) URL without credentials, query or fragment")
+    report = check(args.server, Path.home())
+    print(json.dumps(report))
+    return 0 if report["ready"] else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
