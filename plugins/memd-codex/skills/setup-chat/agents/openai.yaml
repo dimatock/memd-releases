@@ -1,0 +1,5 @@
+interface:
+  display_name: "memd: ChatGPT Chat setup"
+  short_description: "Prepare and verify private memd memory for ChatGPT Chat on macOS."
+policy:
+  allow_implicit_invocation: false

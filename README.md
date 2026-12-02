@@ -68,6 +68,11 @@ codex plugin marketplace remove memd-local
 rm -rf ~/.local/share/memd/memd-codex
 ```
 
+For ordinary ChatGPT desktop Chat, invoke `$memd:setup-chat` in Codex. It prepares
+a private tunnel and autostart using the machine's existing memd login. OpenAI
+dashboard actions and write approvals remain subject to the available tools and
+your account permissions. Use a matching memctl release with `prepare-chat`.
+
 To let Codex read the revisions of a note without asking each time, install the
 `memd-review-versions` wrapper from the release of your memctl and allow it in
 `~/.codex/rules/memd-read-only.rules`. It runs only `memctl versions` with a

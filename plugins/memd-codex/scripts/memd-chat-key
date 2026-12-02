@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Enter the OpenAI tunnel runtime key locally, without putting it in argv."""
+
+import argparse
+import getpass
+import os
+from pathlib import Path
+import stat
+import sys
+import tempfile
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--file", required=True, type=Path)
+    parser.add_argument("--replace", action="store_true")
+    args = parser.parse_args()
+    if not sys.stdin.isatty() or not args.file.is_absolute():
+        parser.error("use an absolute file path in your own interactive terminal")
+    parent = args.file.parent
+    parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    info = parent.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        parser.error("credential directory must be owned by you and have mode 0700")
+    if args.file.exists() or args.file.is_symlink():
+        info = args.file.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
+            parser.error("existing key must be your regular file with mode 0600")
+        if not args.replace:
+            print("Existing key retained. Use --replace for an intentional renewal.")
+            return
+    key = getpass.getpass("OpenAI tunnel runtime key (hidden input): ").strip()
+    if not key or any(c.isspace() for c in key):
+        parser.error("empty or invalid key; nothing saved")
+    fd, temporary = tempfile.mkstemp(prefix=".runtime-key-", dir=parent)
+    try:
+        with os.fdopen(fd, "w") as output:
+            output.write(key)
+        del key
+        os.replace(temporary, args.file)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    print("Runtime key saved locally with mode 0600. Its value is not displayed.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyboardInterrupt, EOFError):
+        print("\nCancelled.", file=sys.stderr)
+        sys.exit(130)
