@@ -1,0 +1,64 @@
+# Copy outside the checkout to ~/.config/memd/archivarius.local.toml; chmod 600.
+# Requires Python >= 3.11. Values below are fictional deployment examples.
+# This file is optional for the default project audit: run from a memd-connected
+# project or pass --project PATH. It uses that project's server and existing
+# memctl login, packaged instructions, and no admin or external service adapters.
+# Work/admin deployments still require their explicit adapter configuration.
+# Omitting stages uses the selected adapter's existing order and dependencies.
+# Configure an ordered plan globally with [[stages]], or per contour as below.
+
+[paths]
+# bin_dir is optional; the default is the installed runner's directory.
+personal_admin = "~/.local/bin/memctl-personal-admin"
+work_admin = "~/.local/bin/memctl-work-admin"
+git_reader = "~/.local/bin/local-git-readonly"
+services_reader = "~/.local/bin/local-services-readonly"
+# Optional trusted Python adapter for Telegram status.
+# telegram_status_reader = "~/.local/lib/archivarius/telegram_status.py"
+private_roots = ["~/.config/work-memory"]
+
+[personal]
+root = "~/personal"
+url = "https://memory.example.invalid"
+state_dir = "~/.local/state/memd/archivarius"
+report_dir = "~/.local/state/memd/archivarius/logs"
+instructions_file = "~/.config/memd/personal-instructions.md"
+
+# Separate work contour: --contour work.
+[work]
+project = "~/src/work-project"
+state_dir = "~/.local/state/memd/work-archivarius"
+report_dir = "~/.local/state/memd/work-archivarius/logs"
+git_roots = ["~/src/work-project", "~/src/support-project"]
+extra_roots = ["~/src/support-project"]
+evidence_roots = ["~/.cache/memd/work-evidence"]
+agent_files = ["~/src/work-agents/agents/archivarius.md"]
+common_agent_file = "~/.config/memd/work-instructions.md"
+# Optional owner-approved instructions and read-only checks with deployment IDs.
+additional_instructions = ""
+check_prompt = ""
+
+# Optional ordered plan. IDs name result ledgers; adapter names select existing
+# permissions. inputs may refer only to earlier IDs. Partial results are passed
+# with complete=false; they never mark an unfinished audit as successful.
+# [[work.stages]]
+# id = "review"
+# adapter = "personal"
+# [[work.stages]]
+# id = "verify"
+# adapter = "common"
+# inputs = ["review"]
+
+# Omit this section to disable notifications. The token stays in the existing env file.
+[notifications]
+credentials_file = "~/.config/memd/telegram.env"
+chat_id = "123456789"
+
+[services]
+credentials_file = "~/.config/memd/services-readonly.json"
+
+# An explicit allowlist, independent of credentials; credentials must match exactly.
+[services.endpoints]
+jira = "https://jira.example.invalid"
+confluence = "https://confluence.example.invalid"
+gitlab = "https://gitlab.example.invalid"

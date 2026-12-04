@@ -1,0 +1,24 @@
+#!/bin/bash
+# A separate entry point lets Codex allow reads without allowing restore or purge.
+set -u
+die() { echo "memd-review-versions: $*" >&2; exit 2; }
+
+case ${1:-} in
+  '') die "usage: memd-review-versions <note> [--scope Z] [--show N]" ;;
+  -*) die "the note name comes first, got $1" ;;
+esac
+args=("$1")
+shift
+while [ $# -gt 0 ]; do
+  case $1 in
+    --scope|--show)
+      case ${2:-} in
+        ''|-*) die "$1 needs a value, got '${2:-}'" ;;
+      esac
+      args+=("$1" "$2")
+      shift 2
+      ;;
+    *) die "refused $1: only --scope Z and --show N" ;;
+  esac
+done
+exec memctl versions "${args[@]}"

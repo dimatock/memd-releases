@@ -8,3 +8,5 @@ Project onboarding and shared-memory review for [memd](https://github.com/dimato
 - `/memd:revise` applies only confirmed Archivarius corrections with revision checks.
 
 The plugin connects to an existing memd instance. It does not include server binaries, tokens or a required set of subagents. Start with setup, open a new project session, and verify memory reads before using review or revision.
+
+The report and revise commands run in the current session; they do not depend on a scheduled runner. For optional unattended reviews, the package includes `archivarius/` and its setup guide, `archivarius/README.md`. Ask the agent to set up a schedule only when you want automatic reviews. Installing the plugin or connecting a project does not enable scheduled tasks, run an audit, or send notifications.

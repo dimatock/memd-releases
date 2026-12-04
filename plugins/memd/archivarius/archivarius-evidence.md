@@ -1,0 +1,22 @@
+# Evidence verification and issue tracking
+
+Assign a stable short claim_id slug to each material claim. Distinguish confirmed, disproved, historical report, and unknown. Pending kinds are needs_evidence (missing source) or needs_decision (owner choice/permission). Missing evidence alone is not an owner decision. Report needs_evidence under “Evidence needed” and needs_decision under “Owner decisions”. Never ask the owner to confirm a number instead of obtaining evidence.
+
+## Verification order
+
+1. Read the note, revision, and relevant history. Establish the claim's subject and date.
+2. Check referenced artifacts. Evidence capture is an optional, independently installed skill. If the configured archive is absent or outside the allowed checkout, continue with the linked transcript and other authorized sources. For an available in-checkout archive configured in `.evidence.json`, call `local_files [evidence,SUBJECT,QUERY]` for the task or archive subject and short claim terms. Open the matching manifests and primary attachments before reporting missing evidence. Use each attachment's `file` path and compare the returned SHA-256 of its text with the manifest. Reread the manifest once if an attachment was moved or compressed.
+   Check the note's linked conversation with `review show`. When the evidence may be in a separate session, use `review find NOTE --scope Z --since YYYY-MM-DD --until YYYY-MM-DD --grep TEXT` in a narrow UTC date range. In the Codex plugin use the corresponding `review_fragment` modes in the Archivarius rules for both checks. The server restricts date searches to the principal's sessions for the note's project. For historical commands or temporary source, search tool input to find the call label, then repeat with the exact call ID to read the bounded input fragment. Treat input as code or intent. Use the corresponding tool output to verify execution. Report an access refusal or truncated search as such.
+3. Inspect code at the note's SHA/branch/MR through git log/show or read-only GitLab. Then check current master paths/numbers relevant to future action. Missing code on another working branch does not disprove a historical commit.
+4. Use explicitly allowed read-only GitLab/Confluence/Jira for the specific external fact. A page version confirms the document; a posted comment confirms its content, not execution of the import it describes. Use jira_comment_visibility separately because ordinary MCP comment models may drop that field. Inspect Telegram through integration_status without raw client configuration.
+5. Open `needs_evidence` only when a specific unsupported claim affects a concrete decision. Name that decision, the sources checked, and the missing detail. Record a correctly attributed historical gap with no current consequence as a historical report. Preserve the uncertainty in the note and close its previous source request.
+
+## Closure and correction
+
+Correct proven errors within write permissions while retaining adjacent unknowns. Reconsider access limits when new artifacts, permissions, or revisions appear. Administratively close historical attribution issues when the note already names author/date/uncertainty and that uncertainty supports no current action/calculation. This does not verify the event or authorize review done. Keep neighboring unresolved claims pending under their own IDs.
+
+New pending/resolved/reopened records contain scope, name, claim_id, kind, reason, and evidence (links/paths/IDs with verified versions). Records without claim_id are legacy. When splitting legacy records, explicitly close them as transferred to listed claim IDs, preserving material questions. Rewording a reason never changes claim_id. Both phases use the same IDs; common-phase closure synchronizes into personal tracking. Partial closure never closes other claims.
+
+## Access
+
+Archivarius uses local materials and explicitly allowed read connectors only. Production/staging access is forbidden, including SSH, containers, SQL, business-service HTTP, and application scripts. One-off main-session authorization does not transfer to Archivarius. When a decision depends on missing production results, the user/main session may separately obtain and save primary evidence locally. Tokens remain in trusted adapters. Source ownership, write boundaries, and history-deletion prohibitions remain intact. Assistant reports, successful configuration reads, and identical code SHAs do not prove execution, message delivery, or passing tests.
