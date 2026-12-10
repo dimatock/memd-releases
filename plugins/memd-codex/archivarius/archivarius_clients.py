@@ -53,8 +53,8 @@ def servers_from(values):
             allowed.setdefault(name, []).append(parts[1])
     for name, server in servers.items():
         allowed[name] = server.pop('enabled_tools', allowed.get(name, []))
-    # All clients get bounded local reads through the same trusted server, never a shell.
-    if 'local_files' not in allowed['archivarius']:
+    # Full audits get bounded local reads. Question generation may have no tools.
+    if 'archivarius' in allowed and 'local_files' not in allowed['archivarius']:
         allowed['archivarius'].append('local_files')
     return servers, allowed
 
@@ -164,7 +164,8 @@ def validate_result(result, schema):
             raise ValueError('Invalid findings')
         fields = schema['properties'][field]['items']['properties']
         for finding in findings:
-            if not isinstance(finding, dict) or set(finding) != set(fields):
+            if (not isinstance(finding, dict) or not set(schema['properties'][field]['items']['required']).issubset(finding)
+                    or not set(finding).issubset(fields)):
                 raise ValueError('Invalid finding fields')
             if not all(isinstance(finding[k], str) and finding[k].strip() for k in ('scope', 'name', 'reason', 'claim_id', 'kind')):
                 raise ValueError('Empty finding')
@@ -175,7 +176,7 @@ def validate_result(result, schema):
     return result
 
 
-def run_native(client, values, instructions, prompt, schema, work, env, events, errors, answer):
+def run_native(client, values, instructions, prompt, schema, work, env, events, errors, answer, *, recall=False):
     servers, allowed = servers_from(values)
     env = clean_env(env)
     token = env['MEMD_ARCHIVARIUS_TOKEN']
@@ -190,8 +191,11 @@ def run_native(client, values, instructions, prompt, schema, work, env, events, 
         args = ['claude', '-p', '--permission-mode', 'dontAsk', '--no-session-persistence',
                 '--setting-sources', '', '--settings', '{"disableAllHooks":true}', '--strict-mcp-config',
                 '--mcp-config', str(config), '--tools', '', '--allowedTools', *tools,
-                '--disable-slash-commands', '--system-prompt', instructions, '--output-format', 'json',
-                '--json-schema', json.dumps(schema), '--', prompt]
+                '--disable-slash-commands', '--system-prompt', instructions]
+        args += ['--output-format', 'stream-json', '--verbose'] if recall else ['--output-format', 'json']
+        args += ['--json-schema', json.dumps(schema)]
+        if not recall:
+            args += ['--', prompt]
     else:
         arguments = servers['archivarius']['args']
         project = Path(arguments[arguments.index('--project') + 1])
@@ -199,13 +203,18 @@ def run_native(client, values, instructions, prompt, schema, work, env, events, 
         env.update(additions)
         args = ['opencode', 'run', '--pure', '--print-logs', '--log-level', 'ERROR', '--agent', 'memd-archivarius', '--format', 'json',
                 '--dir', str(work), '--', prompt + '\nReturn only a JSON object matching: ' + json.dumps(schema)]
-    proc = subprocess.run(args, cwd=work, input='', text=True, env=env, stdout=events, stderr=errors, timeout=5400)
+    proc = subprocess.run(args, cwd=work, input=prompt if recall else '', text=True, env=env, stdout=events, stderr=errors,
+                          timeout=900 if recall else 5400)
     events.flush()
     if proc.returncode:
         return proc
     raw = Path(events.name).read_text()
     if client == 'claude':
-        envelope = json.loads(raw)
+        if recall:
+            messages = (json.loads(line) for line in reversed(raw.splitlines()) if line.strip())
+            envelope = next((message for message in messages if message.get('type') == 'result'), {})
+        else:
+            envelope = json.loads(raw)
         if envelope.get('is_error') or envelope.get('subtype') != 'success':
             raise ValueError('Claude audit did not complete')
         result = envelope.get('structured_output')
@@ -220,5 +229,5 @@ def run_native(client, values, instructions, prompt, schema, work, env, events, 
         if not texts:
             raise ValueError('OpenCode returned no audit result')
         result = json.loads(texts[-1])
-    answer.write_text(json.dumps(validate_result(result, schema), ensure_ascii=False))
+    answer.write_text(json.dumps(result if recall else validate_result(result, schema), ensure_ascii=False))
     return proc

@@ -18,6 +18,7 @@ services_reader = "~/.local/bin/local-services-readonly"
 private_roots = ["~/.config/work-memory"]
 
 [personal]
+recall_extra_scopes = []
 root = "~/personal"
 url = "https://memory.example.invalid"
 state_dir = "~/.local/state/memd/archivarius"

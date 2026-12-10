@@ -53,4 +53,19 @@ Scheduled reports and Telegram summaries use Russian. A new report ends with an 
 
 The initial memd health check retries for up to 120 seconds, with increasing pauses capped at 30 seconds and a request timeout capped at 10 seconds or the remaining deadline. Retries appear in the launch log. If startup still fails, the runner exits with status 1 and attempts the configured Telegram notification, just as for audit failures. `--check` and `--no-notify` suppress notifications even on failure. Notification delivery still requires a working Telegram connection.
 
+Pass `--recall-interval-days 7` to a scheduled Codex or Claude Code sweep to enable Recall@3 at a weekly interval in the zones it can read. Use `--recall-interval-days 1` for daily checks. The option accepts positive integers in calendar days. Use `--force-recall` with a regular sweep to run every configured zone immediately. Add `--recall-only` to skip the project audit when retrying a measurement.
+
+The personal sweep checks for an early run when new note names reach 20% of the zone's last successful inventory. A successful run starts a new interval for that zone. A first personal run adds questions for all notes without a question in the existing set. Use `personal.recall_extra_scopes` for readable personal zones that have no project contract of their own.
+
+For work scopes, the first sweep inventories note names and measures the existing sets. Subsequent sweeps append questions for new notes, using the existing `evals/<zone>.tsv` files beside the contour's state directory, and import expanded sets before measuring. A work scope without questions starts measuring after its first new note. Transient failures are retried on the next sweep.
+
+The runner inventories each zone once and sends only new, uncovered note names and descriptions to the question generator, in batches of at most 40. The generator has no memory or shell tools. It retries missing or invalid questions at most four times per batch and uses the selected Codex or Claude client. No generation call is needed when there are no new questions.
+
+Recall status polling retries transient GET failures for the same run for up to eight minutes; it never repeats the POST that starts a measurement. If the result remains uncertain, the runner stops measurements for the remaining zones in that sweep and preserves their previous successful state. Retry diagnostics remain in the launch stderr log, including when a later poll succeeds. Question-generator event/stderr files are kept in the report directory with owner-only permissions, and failures include their paths.
+
 The agent cannot read its configuration. Changes to configuration, wrappers, or allowlists change the source fingerprint and invalidate unchanged-queue conclusions. Tests use temporary files, fictional addresses, and local repositories; production connections are unnecessary.
+
+
+Pending claims track explicit source checks: observed linked-note reads and their revisions, named attachments and bounded discovery. Cache validation reads only the tracked notes' version metadata and allowed in-checkout files, with a 64-note/20-second metadata budget per snapshot and a 4-MiB file limit. Unobservable or oversized dependencies prevent reuse rather than implying absence. A daily UTC discovery checkpoint refreshes claims that might gain new unlinked material. Credentials and private roots remain excluded. Old records without checks are revisited; completed source checks with observable dependencies establish the new cache.
+
+The scheduled runner takes its instructions from `phase_instructions`: the selected packaged/custom stage instructions plus the packaged `archivarius-evidence.md`. Its client configuration disables multi-agent roles. A separately installed `~/.codex/agents/archivarius.toml` is not loaded by this scheduled path; updating that role is a separate local configuration operation, not a side effect of packaging or an audit.

@@ -42,8 +42,10 @@ def stage_context(results, inputs, merge_pending):
             'complete': complete, 'stages': list(inputs)}
 
 
-def save_stage_result(results, name, path, report, pending, resolved, complete, fingerprint, save):
+def save_stage_result(results, name, path, report, pending, resolved, complete, fingerprint, save, dependencies=None):
     snapshot = {'report': str(report), 'pending': pending, 'resolved': resolved, 'complete': complete}
+    if dependencies is not None:
+        snapshot['dependencies'] = dependencies
     # A partial result is useful context, never a successful queue checkpoint.
     save(path, {'fingerprint': fingerprint if complete else '', **snapshot})
     results[name] = snapshot

@@ -2,7 +2,7 @@
 
 Portable instructions for an agent with `memory` MCP and memctl access. This file neither installs an agent, grants permissions, nor schedules work. Use it as dedicated-agent instructions or provide it at session start.
 
-Read [`archivarius-evidence.md`](archivarius-evidence.md) for primary evidence selection and claim tracking.
+Before retaining a saved claim, closing it, or asking the owner, follow the linked-source procedure and completion criteria in [`archivarius-evidence.md`](archivarius-evidence.md). It governs primary evidence selection and claim tracking.
 
 Before running, the owner specifies:
 
