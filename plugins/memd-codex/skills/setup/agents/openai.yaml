@@ -1,5 +1,5 @@
 interface:
   display_name: "memd: Project setup"
-  short_description: "Configure memd project memory in local Codex on macOS."
+  short_description: "Connect or update project memory in Codex on macOS."
 policy:
   allow_implicit_invocation: false
