@@ -1,6 +1,6 @@
 {
   "name": "memd",
-  "version": "0.18.2",
+  "version": "0.18.4",
   "description": "Project onboarding and shared memory review for memd",
   "license": "LicenseRef-Proprietary",
   "homepage": "https://github.com/dimatock/memd-releases",
@@ -9,7 +9,11 @@
     "displayName": "memd",
     "shortDescription": "Project onboarding, shared memory and Archivarius reviews"
   },
-  "skills": "./plugins/memd/skills/",
+  "skills": [
+    "./plugins/memd/skills/setup/",
+    "./plugins/memd/skills/report/",
+    "./plugins/memd/skills/revise/"
+  ],
   "mcpServers": {
     "memory": {
       "command": "memctl",
