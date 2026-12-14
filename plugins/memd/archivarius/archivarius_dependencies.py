@@ -89,8 +89,11 @@ def file_state(root, reference, private_roots=()):
         return {'state': 'unavailable'}
 
 
-def dependency_snapshot(project, pending, read, private_roots=(), now=None):
+def dependency_snapshot(project, pending, read, private_roots=(), now=None, access=None):
     snapshot = {'notes': [], 'files': [], 'complete': True}
+    if access is not None:
+        snapshot['project'] = access['project']
+        snapshot['read_scopes'] = sorted(access['read_scopes'])
     if not pending:
         return snapshot
     # Discover unlinked new material once per UTC day without a whole-memory scan.
@@ -110,9 +113,14 @@ def dependency_snapshot(project, pending, read, private_roots=(), now=None):
         snapshot['complete'] = snapshot['complete'] and checked
         targets = [{'scope': scope, 'name': name}, *(check['notes'] if checked else [])]
         expected_project = None
-        for target in targets:
+        for index, target in enumerate(targets):
+            if access is not None and index and not expected_project:
+                # An unavailable root cannot authorize any dependency reads.
+                break
             key = target['scope'], target['name']
-            if key[0] != scope or not SCOPE.fullmatch(key[0]) or not NAME.fullmatch(key[1]):
+            permitted = key[0] == scope if access is None else key[0] in access['read_scopes']
+            if (not permitted or not SCOPE.fullmatch(key[0]) or not NAME.fullmatch(key[1])
+                    or (key[0] != scope and not expected_project)):
                 snapshot['complete'] = False
                 continue
             if key not in notes:
@@ -122,14 +130,16 @@ def dependency_snapshot(project, pending, read, private_roots=(), now=None):
                     continue
                 try:
                     current = read(*key, timeout=min(5, remaining))
-                    if not isinstance(current, dict) or current.get('scope') != scope or not isinstance(current.get('project'), str):
+                    if not isinstance(current, dict) or current.get('scope') != key[0] or not isinstance(current.get('project'), str):
+                        raise ValueError('unavailable note metadata')
+                    if access is not None and current['project'] != access['project']:
                         raise ValueError('unavailable note metadata')
                     current = {k: current[k] for k in ('scope', 'project', 'rev', 'updated_at') if k in current}
                     if not current.get('rev') and not current.get('updated_at'):
                         raise ValueError('unversioned note metadata')
-                    notes[key] = {'scope': scope, 'name': key[1], 'current': current}
+                    notes[key] = {'scope': key[0], 'name': key[1], 'current': current}
                 except (OSError, ValueError, KeyError, subprocess.SubprocessError):
-                    notes[key] = {'scope': scope, 'name': key[1], 'state': 'unavailable'}
+                    notes[key] = {'scope': key[0], 'name': key[1], 'state': 'unavailable'}
             row = notes[key]
             current = row.get('current')
             if current is None:
@@ -139,9 +149,9 @@ def dependency_snapshot(project, pending, read, private_roots=(), now=None):
                 expected_project = current['project']
             elif current['project'] != expected_project:
                 snapshot['complete'] = False
-            if 'rev' in target and current.get('rev') is not None and current['rev'] != target['rev']:
+            if 'rev' in target and (not target['rev'] or current.get('rev') is not None and current['rev'] != target['rev']):
                 snapshot['complete'] = False
-        if checked:
+        if checked and (access is None or expected_project):
             for source in check['files']:
                 path = source['path']
                 files.setdefault(path, file_state(root, path, private_roots))
@@ -186,7 +196,7 @@ def tool_results(events):
                 tool = item.get('tool', '')
                 if tool in ('memory_get', 'memory_search', 'history_search') and item.get('server') != 'memory':
                     continue
-                if tool == 'local_files' and item.get('server') != 'archivarius':
+                if tool in ('local_files', 'memctl') and item.get('server') != 'archivarius':
                     continue
                 result = item.get('result') or {}
                 if item.get('status') == 'failed':
@@ -225,8 +235,17 @@ def discovery_denied(observations):
     for tool, args, response in observations:
         if tool != 'memctl' or args.get('args') != ['status'] or response.get('isError'):
             continue
-        tools = re.search(r'^\s*tools\s+\[([^\]]*)\]', result_text(response), re.M)
-        if tools and not {'memory_search', 'history_search'} & set(tools[1].split()):
+        text = result_text(response)
+        if text.lstrip().startswith('{'):
+            try:
+                payload = json.loads(text)
+                if payload.get('exit_code') != 0 or not isinstance(payload.get('stdout'), str):
+                    continue
+                text = payload['stdout']
+            except (ValueError, KeyError, AttributeError):
+                continue
+        tools = re.search(r'^\s*tools\s+\[([^\]]*)\]', text, re.M)
+        if tools and not {'*', 'memory_search', 'history_search'} & set(tools[1].split()):
             return True
     return False
 
@@ -238,12 +257,14 @@ def discovery_observed(observations, claim, query, project, successful):
         if successful and response.get('isError'):
             continue
         if (tool in ('memory_search', 'history_search') and args.get('query') == query
-                and (args.get('scope') == claim['scope'] or tool == 'history_search')
+                and (args.get('scope') == claim['scope'] or tool == 'history_search' and 'scope' not in args)
                 and args.get('project') == project and type(args.get('limit', 8)) is int
                 and 0 < args.get('limit', 8) <= 8):
             return True
         argv = args.get('args', [])
         if tool != 'memctl' or not isinstance(argv, list) or argv[:3] != ['review', 'find', claim['name']]:
+            continue
+        if successful and re.search(r'\b(?:incomplete=[1-9]\d*|truncated=true)\b', result_text(response)):
             continue
         try:
             value = lambda flag: argv[argv.index(flag) + 1]
@@ -280,18 +301,26 @@ def source_errors(previous, result, events, project, snapshot, discovery_availab
         expected = {(n['scope'], n['name']) for n in check['notes']}
         revisions = {(n['scope'], n['name']): n['rev'] for n in check['notes']}
         root_key = claim['scope'], claim['name']
-        required = {root_key}
+        linked = set()
+        allowed = snapshot.get('read_scopes', [claim['scope']])
+        project_key = snapshot.get('project')
+        if len(revisions) != len(check['notes']):
+            errors.append(prefix + ': duplicate note revision')
         for note_key in expected | {root_key}:
             if revisions.get(note_key) == 0 and check['outcome'] in ('unavailable', 'owner_decision'):
-                if note_key != root_key or note_key in gets:
+                if note_key != root_key and claim['kind'] != 'resolved':
+                    if (project_key and states.get(note_key) and not gets.get(note_key, {}).get('isError')):
+                        errors.append(prefix + ': accessible link not checked: ' + note_key[1])
                     continue
             current = states.get(note_key)
             root_current = states.get(root_key)
             if (current is None or root_current is None or current['project'] != root_current['project']
+                    or project_key is not None and current['project'] != project_key
+                    or not revisions.get(note_key)
                     or current.get('rev') is not None and current['rev'] != revisions.get(note_key)):
                 errors.append(prefix + ': note revision/project not verified: ' + note_key[1])
-            if note_key[0] != claim['scope']:
-                errors.append(prefix + ': linked note outside the claim zone')
+            if note_key[0] not in allowed or (note_key[0] != claim['scope'] and not project_key):
+                errors.append(prefix + ': note outside readable project zones')
                 continue
             response = gets.get(note_key)
             if response is None or response.get('isError'):
@@ -300,20 +329,25 @@ def source_errors(previous, result, events, project, snapshot, discovery_availab
             text = result_text(response)
             if not text:
                 errors.append(prefix + ': empty note result')
-            if current is not None and current.get('rev') is None and revisions.get(note_key, 0) > 0:
+            if current is not None and (current.get('rev') is None or note_key[0] != claim['scope']) and revisions.get(note_key, 0) > 0:
                 header = text.splitlines()[1] if len(text.splitlines()) > 1 else ''
                 revision = re.search(r'(?:^| · )rev: ([0-9]+)(?: · |$)', header)
                 if (not header.startswith(f'name: {note_key[1]} · scope: {note_key[0]} · ')
-                        or revision is None or int(revision[1]) != revisions[note_key]):
+                        or revision is None or int(revision[1]) != revisions[note_key]
+                        or note_key[0] != claim['scope'] and f'project: {project_key}' not in header.split(' · ')):
                     errors.append(prefix + ': current revision not observed: ' + note_key[1])
             if note_key == root_key:
-                required.update((claim['scope'], name) for name in LINK.findall(text))
+                linked.update(LINK.findall(text))
             # Exact attachment paths in inline code or Markdown are data, never new permissions.
             paths = re.findall(r'`([^`\n]+)`|\]\(([^)\n]+)\)', text)
             named = {p or q for p, q in paths if re.search(r'\.(?:pdf|txt|docx|xlsx|csv|json)(?:$|[?#])', p or q, re.I)}
             if any(not any(same_file(project, name, f['path']) for f in check['files']) for name in named):
                 errors.append(prefix + ': named attachments not accounted for')
-        if not required.issubset(expected):
+        # Bare [[name]] links can be satisfied by one unambiguous readable
+        # target. Its project, read event and revision are verified above.
+        if root_key not in expected or any(
+                (claim['scope'], name) not in expected and sum(k[1] == name for k in expected) != 1
+                for name in linked):
             errors.append(prefix + ': direct linked notes not accounted for')
         for source in check['files']:
             state = files.get(source['path'], {}).get('state', 'unavailable')

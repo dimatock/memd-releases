@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 from pathlib import Path
@@ -7,13 +8,44 @@ import tomllib
 from urllib.parse import urlsplit
 
 
+def owned(path):
+    try:
+        return path.lstat().st_uid == os.getuid()
+    except OSError:
+        return False
+
+
+def contract_in(folder):
+    """The server the user's own .memd/config.json in folder names, or ""."""
+    contract = folder / ".memd/config.json"
+    if not (owned(folder / ".memd") and contract.is_file() and owned(contract)):
+        return ""
+    try:
+        data = json.loads(contract.read_text())
+    except (OSError, ValueError) as error:
+        raise ValueError(f"{contract}: {error}") from error
+    url = data.get("url") if isinstance(data, dict) else None
+    if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+        raise ValueError(f"{contract}: no server url")
+    return url.rstrip("/")
+
+
+def server_origin(value):
+    url = value.rstrip("/")
+    parsed = urlsplit(url)
+    if (parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None
+            or parsed.password is not None or parsed.query or parsed.fragment or parsed.path):
+        raise ValueError("Configure personal.url as a memd origin without credentials")
+    return url
+
+
 def config_path():
     return Path(os.environ.get('MEMD_ARCHIVARIUS_CONFIG',
                                str(Path.home() / '.config/memd/archivarius.local.toml'))).expanduser()
 
 
-def load_config(required=False):
-    path = config_path()
+def load_config(required=False, path=None):
+    path = path or config_path()
     try:
         info = path.lstat()
     except FileNotFoundError:
@@ -38,13 +70,8 @@ def local_path(value):
     return path
 
 
-def memctl_path(config):
-    bindir = config.get('paths', {}).get('bin_dir')
-    if bindir:
-        candidate = local_path(bindir) / 'memctl'
-        if candidate.is_file():
-            return candidate
-    return Path(shutil.which('memctl') or str(Path.home() / '.local/bin/memctl'))
+def memctl_path():
+    return Path(shutil.which('memctl') or str(Path.home() / '.local/bin/memctl')).absolute()
 
 
 def service_hosts(config=None):

@@ -33,7 +33,7 @@ report_dir = "~/.local/state/memd/work-archivarius/logs"
 git_roots = ["~/src/work-project", "~/src/support-project"]
 extra_roots = ["~/src/support-project"]
 evidence_roots = ["~/.cache/memd/work-evidence"]
-agent_files = ["~/src/work-agents/agents/archivarius.md"]
+# The personal work stage uses the packaged Archivarius and evidence rules.
 common_agent_file = "~/.config/memd/work-instructions.md"
 # Optional owner-approved instructions and read-only checks with deployment IDs.
 additional_instructions = ""

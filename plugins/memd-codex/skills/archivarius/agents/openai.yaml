@@ -1,0 +1,5 @@
+interface:
+  display_name: "memd: Autonomous Archivarius"
+  short_description: "Run or schedule a server or project memory audit."
+policy:
+  allow_implicit_invocation: false
