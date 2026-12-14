@@ -117,7 +117,7 @@ def inspect(client):
             native_off=all(settings.get(section, {}).get(k) is False for section, k in SWITCH),
             hook_event_counts={k: len(events.get(k, [])) for k in EVENTS},
         )
-    else:
+    elif client == "claude":
         for path in (CLAUDE, Path(".claude/settings.json")):
             settings = parse(path, read(path))
             rules = settings.get("permissions", {})
@@ -226,13 +226,15 @@ def save(path, before, after):
 def run(args):
     require(len(args) in (2, 4))
     action, client = args[:2]
-    require(client in ("claude", "codex"))
+    require(client in ("claude", "codex", "kimi"))
     if client == "codex":
         codex_parser()  # Fail before any write, even on a fresh install.
     if action == "inspect":
         require(len(args) == 2)
         return inspect(client)
     require(action in ("contract", "native-off") and (len(args) == 2 or args[2] == "--apply"))
+    if action == "native-off" and client == "kimi":
+        return {"changes": [], "applied": False}
     path = CONTRACT if action == "contract" else (CLAUDE if client == "claude" else CODEX)
     before = read(path)
     if action == "contract":

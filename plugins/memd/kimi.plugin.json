@@ -1,0 +1,38 @@
+{
+  "name": "memd",
+  "version": "0.18.2",
+  "description": "Project onboarding and shared memory review for memd",
+  "license": "LicenseRef-Proprietary",
+  "homepage": "https://github.com/dimatock/memd-releases",
+  "author": "dimatock",
+  "interface": {
+    "displayName": "memd",
+    "shortDescription": "Project onboarding, shared memory and Archivarius reviews"
+  },
+  "skills": "./skills/",
+  "mcpServers": {
+    "memory": {
+      "command": "memctl",
+      "args": [
+        "mcp-proxy"
+      ]
+    }
+  },
+  "hooks": [
+    {
+      "event": "UserPromptSubmit",
+      "command": "memctl hook --client kimi",
+      "timeout": 30
+    },
+    {
+      "event": "PreCompact",
+      "command": "memctl hook --client kimi",
+      "timeout": 30
+    },
+    {
+      "event": "SessionEnd",
+      "command": "memctl hook --client kimi",
+      "timeout": 30
+    }
+  ]
+}

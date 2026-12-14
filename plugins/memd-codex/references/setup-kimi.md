@@ -1,0 +1,7 @@
+# Kimi Code after contract verification
+
+4. **Plugin.** Require the enabled `memd` Kimi plugin from `dimatock/memd-releases`, with `setup`, `report`, `revise` and `archivarius` skills visible. If it is missing, ask the user to run `/plugins install https://github.com/dimatock/memd-releases` and open a new session. Remove the old manual `memctl hook --client kimi` entries and user-level `memory` MCP entry only with the user's approval; preserve unrelated hooks and servers. The plugin supplies `UserPromptSubmit`, `PreCompact` and `SessionEnd` hooks and the `memory` stdio server through `memctl mcp-proxy`.
+5. **Memory tools.** In a new target-folder session, check the memory block and `memory_list` reads required by the checklist. Kimi reads project instructions from `AGENTS.md`. A read-only contract still requires hiding `memory_save` and `memory_forget` with Kimi's project MCP tool filters before verification can pass.
+6. **Extraction** (new or pending activation only). If the approved check is still pending, run `memctl extract --check --client kimi`, the small paid call from the plan. After a successful check and explicit consent, if still off run `memctl extract --enable` in the target folder. Done when `memctl status` shows extraction on for this project and Kimi has a successful hook call.
+
+Return to [connection](setup-connect.md) step 6. Kimi has no native-memory switch; skip the `native-off` helper action.

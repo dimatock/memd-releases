@@ -9,9 +9,9 @@ argument-hint: "[project-directory] [limit]"
 
 Invocation arguments: `$ARGUMENTS`.
 
-Read `${CLAUDE_PLUGIN_ROOT}/references/archivarius.md` before interpreting arguments or replying, and follow it completely.
+Read [the Archivarius procedure](../../references/archivarius.md) before interpreting arguments or replying, and follow it completely.
 
 1. The first argument is the project folder (default: current working directory). Resolve an existing absolute path; run all memctl calls from it. The second argument is a positive note limit (default 20). Clarify invalid arguments before auditing.
-2. Read and follow the required `${CLAUDE_PLUGIN_ROOT}/references/archivarius-evidence.md`.
+2. Read and follow the required [evidence rules](../../references/archivarius-evidence.md).
 3. This invocation selects **report** mode. Default scope is the current project and only the default write zone reported by memctl status. Add other zones/project keys only on explicit user request. If boundaries are unclear, ask a specific question before proceeding.
 4. Return a report following the template. Change neither notes, review queues, code, nor settings. Skip unavailable admin checks with an explanation; do not escalate privileges.

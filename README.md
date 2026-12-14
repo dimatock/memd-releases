@@ -41,7 +41,7 @@ memctl login https://memd.example.com
 
 `memd:report` checks project memory without changing it; `memd:revise` applies confirmed corrections. These commands run in your current agent session. They need no background service or scheduled Archivarius setup.
 
-Both plugin packages also contain an optional scheduled runner in `archivarius/`, with its setup guide in `archivarius/README.md`. It can review memory unattended and send a summary when notifications are configured. There is no separate Archivarius download.
+The plugin packages also contain an optional scheduled runner in `archivarius/`, with its setup guide in `archivarius/README.md`. It can review memory unattended and send a summary when notifications are configured. There is no separate Archivarius download.
 
 Enable it only when you want automatic reviews: ask your agent "Set up nightly memory reviews for this project" and agree on the frequency, client and notifications. Installing the plugin or setting up a project does not enable scheduled audits. Normal memd usage does not require them.
 
@@ -65,6 +65,18 @@ Marketplaces, memd.
 If you installed the plugin earlier by unpacking `memd-claude-plugin.zip` into
 `~/.claude/skills/memd` (or `$CLAUDE_CONFIG_DIR/skills/memd`), remove that
 directory: two plugins named memd conflict.
+
+## Kimi Code
+
+Kimi Code 2.10+ on macOS and Linux installs the native plugin directly from this repository. In Kimi, run:
+
+```sh
+/plugins install https://github.com/dimatock/memd-releases
+```
+
+Run `/plugins reload` or restart Kimi, then open a project and invoke `/skill:memd:setup`. The plugin includes memory context, MCP, extraction hooks and the Archivarius skills. Install the same source again to update it.
+
+When migrating from the manual Kimi setup, remove its memd hook entries from `~/.kimi-code/config.toml` and its `memory` entry from `~/.kimi-code/mcp.json`, preserving unrelated settings.
 
 ## Codex
 

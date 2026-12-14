@@ -7,4 +7,4 @@ argument-hint: "[project-directory]"
 
 # Connect or update project memory
 
-Client: Claude Code. Follow the [setup checklist](../../references/setup.md) for the requested folder or current directory. Use only the bundled helper, never a project copy.
+Client: Claude Code or Kimi Code. Follow the [setup checklist](../../references/setup.md) for the requested folder or current directory. Use `claude` for Claude Code and `kimi` for Kimi Code as the helper's client argument. Use only the bundled helper, never a project copy.

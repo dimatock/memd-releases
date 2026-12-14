@@ -1,6 +1,6 @@
 ## 4. Write project instructions
 
-For Codex, update or create `AGENTS.md`. For Claude Code, update an existing `CLAUDE.md`, otherwise `AGENTS.md`; ask which to create if neither exists. Preserve other sections. Add/update one `## Memory (memd)` section using this template; remove write instructions for read-only:
+For Codex and Kimi Code, update or create `AGENTS.md`. For Claude Code, update an existing `CLAUDE.md`, otherwise `AGENTS.md`; ask which to create if neither exists. Preserve other sections. Add/update one `## Memory (memd)` section using this template; remove write instructions for read-only:
 
 ```markdown
 ## Memory (memd)
