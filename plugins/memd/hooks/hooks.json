@@ -11,6 +11,17 @@
         ]
       }
     ],
+    "PreToolUse": [
+      {
+        "matcher": "^mcp__memory__.*$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PATH=\"$PATH:$HOME/.local/bin\" memctl hook --plugin \"${CLAUDE_PLUGIN_ROOT}\""
+          }
+        ]
+      }
+    ],
     "PreCompact": [
       {
         "hooks": [

@@ -13,3 +13,83 @@ Read before any memctl CLI call, queue/version operation, or full-conversation v
 - Batch/cache only within one working directory: memctl chooses server/token by cwd. Cache keys include cwd, subcommand, and arguments; the same command elsewhere is a distinct read.
 - Fetch the queue once per phase and count its returned entries. Fetch version lists once per note/zone and only selected full revisions. Refresh after note/queue/history changes, revision conflicts, or an explicitly requested current check.
 - Review done changes the queue; versions restore changes notes, purge irreversibly removes history. Extract, including dry-run, can invoke a model and create locks: it is not an ordinary read. Extract check spends a model call and writes local health state; obtain user consent. Never allow a blanket memctl or memctl versions prefix.
+
+## Switch one session to read-only memory
+
+Run the updated memctl for hooks, extraction and the proxy under the same
+OS home. Ask the assistant to enable or disable read-only memory for this
+session. The memory block includes the local session ID. Use that exact ID
+from the current client, never a guess based on a folder or recent activity.
+
+```sh
+memctl session-ro --on "$id"
+memctl session-ro --status "$id"
+memctl session-ro --off "$id"
+```
+
+Inside a Codex shell, omit the ID to use `CODEX_THREAD_ID`. A bare
+`memctl session-ro` enables the marker. Check for `session-ro=true` or
+`session-ro=false`. Repeating a command is safe. Status reads the local
+marker only. Disabling it leaves project and server restrictions in place.
+
+**Turning the mode off can expose earlier turns to extraction.** The next
+eligible run can process the entire backlog, including messages sent while
+read-only. Keep the marker and start a different session if these turns must
+stay out of memd.
+
+The directory `~/.config/memd/session-ro/id-<ID>` survives resume, archiving,
+project changes and cache cleanup. Markers are keyed by ID across clients.
+Other IDs, including forks, keep their own policy.
+
+### Enforce MCP writes
+
+- **Claude Code and Kimi Code** use the updated memd plugin's `PreToolUse`
+  hook for `mcp__memory__*`. Reload the plugin after upgrading.
+- **Cursor** needs a `beforeMCPExecution` hook running `memctl hook --client cursor`
+  in `~/.cursor/hooks.json`. Use the conversation ID.
+- **Codex** supports the proxy and the native hook below.
+
+All four clients need a server called `memory` for the hook to identify
+its tools. A client that skips the hook or uses a different tool name
+can bypass the check. This policy cannot stop direct API requests, calls
+already dispatched or activity under another OS home.
+
+### Codex transport
+
+Use the stdio `memory` server running `memctl mcp-proxy` for thread-aware checks.
+Restart an older proxy once after upgrading. The updated proxy checks every
+call live. Codex CLI 0.177.4 supplied `params._meta.threadId` and
+`params._meta.x-codex-turn-metadata.thread_id` on tools/call in a local
+stub test, including resume. The proxy had no CODEX_THREAD_ID. Only the CLI
+uses that environment variable. The proxy refuses writes from a recognized
+Codex client with missing or conflicting thread IDs. Reads still work.
+
+For native MCP calls, including a direct HTTP server named `memory`, merge
+this entry into the existing hooks object in Codex hooks.json and trust it
+in Codex. Replace the path with the absolute path to the updated binary.
+
+```json
+{
+  "PreToolUse": [{
+    "matcher": "^mcp__memory__.*$",
+    "hooks": [{"type": "command", "command": "/absolute/path/memctl hook", "timeout": 5}]
+  }]
+}
+```
+
+The hook checks the event's session_id and denies non-read memory tools.
+An HTTP connection skips the proxy. The hook covers only calls that Codex
+actually exposes as PreToolUse events. Use the proxy for nested calls or
+clients that omit those events. A marker alone cannot protect direct API
+requests, other machines, older binaries or calls already dispatched.
+This is a local client policy, not a change to server permissions.
+
+### Extraction
+
+Keep the client’s normal extraction hooks. SessionStart
+can still read context and start a sweep for other threads. The marker skips
+the entire marked transcript, including earlier unprocessed turns, failed
+windows, manual extract (also dry-run) and pending sweeps. The extractor
+checks again before context, model and apply requests. No previous notes or
+digests are removed. Enable before the first extraction to keep all turns
+out of memory.

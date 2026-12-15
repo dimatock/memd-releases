@@ -35,12 +35,13 @@ Only with consent, extraction still off and no prior successful check, run the a
 
 ## Project hooks
 
-Check all hook files for duplicates. Add only missing events to .codex/hooks.json. Use an absolute shell-escaped path. Validate JSON and confirm trusted hooks load before retiring approved obsolete commands. Preserve other hooks.
+Check all hook files for duplicates. Add only missing events to .codex/hooks.json. Use an absolute shell-escaped path. Validate JSON and confirm trusted hooks load before retiring approved obsolete commands. Preserve other hooks. For `PreToolUse`, check the matcher and command. Other tools may already have their own handlers. The memory handler checks session read-only mode for native calls. Use the proxy for nested calls that do not emit hook events.
 
 ```json
 {
   "hooks": {
     "SessionStart": [{"hooks": [{"type": "command", "command": "'<absolute-memctl-path>' hook", "timeout": 10}]}],
+    "PreToolUse": [{"matcher": "^mcp__memory__.*$", "hooks": [{"type": "command", "command": "'<absolute-memctl-path>' hook", "timeout": 5}]}],
     "PreCompact": [{"hooks": [{"type": "command", "command": "'<absolute-memctl-path>' hook", "timeout": 5}]}],
     "SessionEnd": [{"hooks": [{"type": "command", "command": "'<absolute-memctl-path>' hook", "timeout": 3}]}]
   }

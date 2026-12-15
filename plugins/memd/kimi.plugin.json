@@ -1,6 +1,6 @@
 {
   "name": "memd",
-  "version": "0.18.4",
+  "version": "0.20.0",
   "description": "Project onboarding and shared memory review for memd",
   "license": "LicenseRef-Proprietary",
   "homepage": "https://github.com/dimatock/memd-releases",
@@ -27,6 +27,12 @@
       "event": "UserPromptSubmit",
       "command": "memctl hook --client kimi",
       "timeout": 30
+    },
+    {
+      "event": "PreToolUse",
+      "matcher": "^mcp__memory__.*$",
+      "command": "memctl hook --client kimi",
+      "timeout": 5
     },
     {
       "event": "PreCompact",

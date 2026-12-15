@@ -38,7 +38,7 @@ CONTRACT = Path(".memd/config.json")
 CLAUDE = Path(".claude/settings.local.json")
 CODEX = Path(".codex/config.toml")
 FLAGS = ("history", "personalScope", "readOnly")
-EVENTS = ("SessionStart", "PreCompact", "SessionEnd")
+EVENTS = ("SessionStart", "PreToolUse", "PreCompact", "SessionEnd")
 SWITCH = (("features", "memories"), ("memories", "use_memories"), ("memories", "generate_memories"))
 
 
