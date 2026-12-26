@@ -12,7 +12,18 @@ import tempfile
 from archivarius_config import contract_in, load_config, local_path, server_origin
 
 
-RUNNER = Path(__file__).resolve().with_name("memd-archivarius-codex")
+RUNNER = Path(__file__).resolve().with_name("memd-archivarius")
+RENAME_BUILD_SHA256 = "37bcc046721456e8a2574c38a823da8f72249807aa5ef73a221cca42bf641639"
+
+
+def runner_evidence(path):
+    digest = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+    # Only the rename-only build is equivalent to the old runner. Any later edit
+    # must invalidate the checkpoint, including edits made by a local operator.
+    if path.name == RUNNER.name and digest == RENAME_BUILD_SHA256:
+        return [str(path.with_name("memd-archivarius-codex")),
+                "d187236f10c291fc82ec5c4dbc56917493d166be2c2c8585e072c7288cf2d325"]
+    return [str(path), digest]
 
 
 def server_target(args):

@@ -281,7 +281,7 @@ def main():
                 result = {}
             elif method == "tools/list":
                 descriptions = {
-                    "local_files": "Search configured checkout evidence with args=[evidence,SUBJECT,QUERY]. Read returned manifests and referenced primary attachments. Also args=[list,RELATIVE_DIR] or [read,RELATIVE_FILE,START,COUNT]. No symlinks, private paths, network, writes or execution. At most 200 entries/lines and 32 KiB per read. Run CodeGraph before source exploration if indexed.",
+                    "local_files": "Search configured checkout evidence with args=[evidence,SUBJECT,QUERY]. Read returned manifests and referenced primary attachments. Use args=[image,RELATIVE_FILE] for JPEG/PNG up to 4 MiB. Also args=[list,RELATIVE_DIR] or [read,RELATIVE_FILE,START,COUNT]. No symlinks, private paths, network, writes or execution. At most 200 entries/lines and 32 KiB per text read. Run CodeGraph before source exploration if indexed.",
                     "memctl": "memctl in the project: status; review queue (TSV: scope, name, rev, updated, session, device); review show UUID [--note NAME --scope Z] [--grep TEXT] [--around N] [--tool-output]. Tool outputs require note/scope/grep; around 0..1000, at most 20 fragments/32 KiB. Historical sources are checked against this token principal and note provenance, including versions. review done NOTE --scope Z --rev N (personal audit only).",
                     "admin": "Restricted local admin wrapper: status, stats, lint, tokens, review-queue, recall. Check mode allows status only. Credentials stay inside the wrapper.",
                     "versions": "Read revisions through memd-review-versions: NOTE --scope Z [--show N]. Restore and purge are forbidden.",
@@ -311,7 +311,10 @@ def main():
                         raise ValueError("Outside isolated server assignment")
                     if params["name"] == "local_files":
                         metadata = local_files(opts.project, args)
+                        image = metadata.pop("image", None)
                         result = {"content": [{"type": "text", "text": json.dumps(metadata, ensure_ascii=False)}]}
+                        if image:
+                            result["content"].append(image)
                         print(json.dumps({"jsonrpc": "2.0", "id": request["id"], "result": result}), flush=True)
                         continue
                     if params["name"] in ("jira_comment_visibility", "integration_status"):

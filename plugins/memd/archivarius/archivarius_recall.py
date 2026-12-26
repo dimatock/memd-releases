@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 from urllib.request import Request, urlopen
 
 
@@ -99,13 +100,25 @@ class RecallRunError(ValueError):
     """The server may still be measuring after the client stopped waiting."""
 
 
+class EmbeddingsPending(ValueError):
+    pass
+
+
+class CommandTimeout(ValueError):
+    pass
+
+
 def command(args, timeout, error):
     try:
         proc = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
-        raise ValueError(f"{error}: тайм-аут команды через {timeout} с") from exc
+        raise CommandTimeout(f"{error}: тайм-аут команды через {timeout} с") from exc
     if proc.returncode:
         detail = (proc.stderr or proc.stdout or "нет вывода").strip()[:2000]
+        if "context deadline exceeded" in detail or "Client.Timeout exceeded" in detail:
+            raise CommandTimeout(f"{error} (exit {proc.returncode}): {detail}")
+        if re.fullmatch(r"(?:memctl: )?HTTP 409: [0-9]+ chunks are still waiting for embeddings(?: — .*)?", detail):
+            raise EmbeddingsPending(detail)
         raise ValueError(f"{error} (exit {proc.returncode}): {detail}")
     if proc.stderr:
         print(proc.stderr.rstrip(), file=sys.stderr, flush=True)
@@ -114,8 +127,13 @@ def command(args, timeout, error):
 
 def measure(adapter, scope, path, original, updated, count, added):
     scope_args = ["--kind", "note", "--scope", scope]
-    history = json.loads(command([adapter, "recall", "history", *scope_args, "--json"], 180,
-                                 "недоступна история Recall"))
+    # Only history is safe to replay. Share the original 180 s across both reads.
+    args = [adapter, "recall", "history", *scope_args, "--json"]
+    try:
+        output = command(args, 90, "недоступна история Recall")
+    except CommandTimeout:
+        output = command(args, 90, "недоступна история Recall")
+    history = json.loads(output)
     runs = [run for run in history.get("runs") or [] if run.get("finished_at") and not run.get("error")]
     server_count = runs[0]["questions"] + runs[0].get("stale", 0) if runs else 0
     if count < server_count:
@@ -127,8 +145,17 @@ def measure(adapter, scope, path, original, updated, count, added):
     if count + added > server_count:
         command([adapter, "recall", "import", str(path), *scope_args], 180, "не удалось импортировать вопросы Recall")
     try:
-        output = command([adapter, "recall", *scope_args, "--k", "3", "--json"], 600,
-                         "не удалось замерить Recall")
+        # Only this explicit rejection precedes the server acquiring the run lock.
+        for attempt in range(11):
+            try:
+                output = command([adapter, "recall", *scope_args, "--k", "3", "--json"], 600,
+                                 "не удалось замерить Recall")
+                break
+            except EmbeddingsPending as exc:
+                if attempt == 10:
+                    raise RecallRunError(f"эмбеддинги не готовы после 5 минут ожидания: {exc}") from exc
+                print(f"{scope}: ожидание эмбеддингов, повтор через 30 с ({attempt + 1}/10)", file=sys.stderr, flush=True)
+                time.sleep(30)
         run = json.loads(output)
     except (ValueError, OSError) as exc:
         raise RecallRunError(str(exc)) from exc

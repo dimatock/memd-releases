@@ -1,3 +1,4 @@
+import base64
 import gzip
 import hashlib
 import json
@@ -111,8 +112,8 @@ def local_files(project, args):
     root = project.resolve()
     if len(args) == 3 and args[0] == 'evidence':
         return search_evidence(root, args[1], args[2])
-    if len(args) < 2 or args[0] not in ('list', 'read'):
-        raise ValueError('Use evidence SUBJECT QUERY, list RELATIVE_DIR or read RELATIVE_FILE [START COUNT]')
+    if len(args) < 2 or args[0] not in ('list', 'read', 'image'):
+        raise ValueError('Use evidence SUBJECT QUERY, list RELATIVE_DIR, image RELATIVE_FILE or read RELATIVE_FILE [START COUNT]')
     relative = Path(args[1])
     target = checkout_path(root, relative)
     if args[0] == 'list':
@@ -126,6 +127,8 @@ def local_files(project, args):
                 if not entry.is_symlink():
                     entries.append(entry.name + ('/' if entry.is_dir(follow_symlinks=False) else ''))
         return {'entries': sorted(entries), 'truncated': False}
+    if args[0] == 'image' and len(args) != 2:
+        raise ValueError('image expects one path')
     if len(args) not in (2, 4):
         raise ValueError('read expects path or path/start/count')
     start, count = (int(args[2]), int(args[3])) if len(args) == 4 else (1, 150)
@@ -135,8 +138,8 @@ def local_files(project, args):
     with os.fdopen(fd, 'rb') as source:
         info = os.fstat(source.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_TEXT_BYTES:
-            raise ValueError('Regular text file up to 4 MiB required')
-        if relative.name.endswith('.txt.gz'):
+            raise ValueError('Regular file up to 4 MiB required')
+        if args[0] == 'read' and relative.name.endswith('.txt.gz'):
             try:
                 with gzip.GzipFile(fileobj=source) as compressed:
                     raw = compressed.read(MAX_TEXT_BYTES + 1)
@@ -144,6 +147,18 @@ def local_files(project, args):
                 raise ValueError('Invalid gzip text file') from error
         else:
             raw = source.read(MAX_TEXT_BYTES + 1)
+    if args[0] == 'image':
+        suffix = relative.suffix.lower()
+        if suffix in ('.jpg', '.jpeg') and raw.startswith(b'\xff\xd8\xff') and raw.endswith(b'\xff\xd9'):
+            mime = 'image/jpeg'
+        elif suffix == '.png' and raw.startswith(b'\x89PNG\r\n\x1a\n') and raw.endswith(b'IEND\xaeB`\x82'):
+            mime = 'image/png'
+        else:
+            raise ValueError('JPEG or PNG required')
+        if len(raw) > MAX_TEXT_BYTES:
+            raise ValueError('Image exceeds size limit')
+        return {'path': str(relative), 'sha256': hashlib.sha256(raw).hexdigest(),
+                'image': {'type': 'image', 'mimeType': mime, 'data': base64.b64encode(raw).decode('ascii')}}
     if b'\0' in raw or len(raw) > MAX_TEXT_BYTES:
         raise ValueError('Bounded UTF-8 text required')
     lines = raw.decode('utf-8').splitlines()

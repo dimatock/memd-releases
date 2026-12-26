@@ -52,7 +52,7 @@ Periodic Recall is opt-in for complete personal server or work revise runs with 
 
 ## Runner configuration
 
-The scheduled runner is included in both the Claude Code and Codex plugin packages, in their `archivarius/` directory. No separate Archivarius download, memd checkout or Go toolchain is required. Install Python 3.11+, memctl, and the selected agent client separately.
+The scheduled runner is included in both the Claude Code and Codex plugin packages, in their `archivarius/` directory. No separate Archivarius download, memd checkout or Go toolchain is required. Install Python 3.11+, memctl, and the selected agent client separately. The canonical runner is `memd-archivarius`; `memd-archivarius-codex` is kept as a compatibility alias that forwards arguments and preserves the exit status, so existing scheduled jobs and wrappers keep working after a plugin update. Re-apply `schedule` to move LaunchAgents to the canonical name.
 
 1. Install the memd plugin and locate its installed directory. Set `PLUGIN_DIR` to that directory, which contains `.claude-plugin/plugin.json` or `.codex-plugin/plugin.json`:
 
@@ -63,7 +63,7 @@ The scheduled runner is included in both the Claude Code and Codex plugin packag
 2. For the default project audit, use the project's `.memd/config.json` and existing memctl login. No `archivarius.local.toml` is required:
 
    ```sh
-   python3 "$PLUGIN_DIR/archivarius/memd-archivarius-codex" --project /path/to/project --validate-config
+   python3 "$PLUGIN_DIR/archivarius/memd-archivarius" --project /path/to/project --validate-config
    ```
 
    Without `--project`, run from a memd-connected project directory. Keep the runner's helper modules and both Markdown instruction files together in the plugin's `archivarius/` directory. These files are installed runtime resources.
@@ -98,6 +98,8 @@ The initial memd health check retries for up to 120 seconds, with increasing pau
 Pass `--recall-interval-days 7` to a scheduled Codex or Claude Code sweep to enable Recall@3 at a weekly interval in the zones it can read. Use `--recall-interval-days 1` for daily checks. The option accepts positive integers in calendar days. Use `--force-recall` with a regular sweep to run every configured zone immediately. Add `--recall-only` to skip the project audit when retrying a measurement.
 
 The personal sweep checks for an early run when new note names reach 20% of the zone's last successful inventory. A successful run starts a new interval for that zone. A first personal run adds questions for all notes without a question in the existing set. Use `personal.recall_extra_scopes` for readable personal zones that have no project contract of their own.
+
+With `--scope server`, use `audit_extra_scopes` to include additional non-user zones without a checkout. The list defaults to empty. Recall settings grant no audit access. The runner checks permissions and groups eligible notes by zone and project for isolated review. Single-project runs ignore this setting. Existing ownership and ambiguity checks still apply.
 
 For work scopes, the first sweep inventories note names and measures the existing sets. Subsequent sweeps append questions for new notes, using the existing `evals/<zone>.tsv` files beside the contour's state directory, and import expanded sets before measuring. A work scope without questions starts measuring after its first new note. Transient failures are retried on the next sweep.
 

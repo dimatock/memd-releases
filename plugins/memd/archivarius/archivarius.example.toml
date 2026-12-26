@@ -19,6 +19,7 @@ private_roots = ["~/.config/work-memory"]
 
 [personal]
 recall_extra_scopes = []
+audit_extra_scopes = []
 root = "~/personal"
 url = "https://memory.example.invalid"
 state_dir = "~/.local/state/memd/archivarius"

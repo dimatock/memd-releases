@@ -2,15 +2,21 @@
 
 from datetime import datetime, timezone
 import hashlib
+from itertools import product
+from math import prod
 import json
 import os
 from pathlib import Path
 import re
+import shlex
 import stat
 import subprocess
 import time
 
 from archivarius_files import checkout_path
+
+# Capture the login home before the runner switches HOME to an isolated profile.
+USER_HOME = Path.home()
 
 NAME = re.compile(r'[a-z0-9][a-z0-9_-]*')
 SCOPE = re.compile(r'[a-z0-9][a-z0-9_:-]*')
@@ -64,11 +70,17 @@ def valid_check(check):
             and bool(discovery['detail'].strip()))
 
 
+def evidence_path(root, reference):
+    if reference.startswith('~/'):
+        return USER_HOME / reference[2:]
+    return root / reference
+
+
 def file_state(root, reference, private_roots=()):
     try:
         if '://' in reference:
             return {'state': 'unavailable'}
-        path = Path(reference)
+        path = evidence_path(root, reference)
         path = checkout_path(root, path.relative_to(root) if path.is_absolute() else path)
         if any(path == p or path.is_relative_to(p) for p in private_roots):
             return {'state': 'unavailable'}
@@ -89,6 +101,20 @@ def file_state(root, reference, private_roots=()):
         return {'state': 'unavailable'}
 
 
+def read_metadata(read, key, deadline):
+    # Retry a failed read once within the same snapshot budget. Never retry
+    # a successful response with missing metadata or a different owner.
+    for attempt, limit in enumerate((15, 30)):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        try:
+            return read(*key, timeout=min(limit, remaining))
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError, TimeoutError):
+            if attempt:
+                raise
+
+
 def dependency_snapshot(project, pending, read, private_roots=(), now=None, access=None):
     snapshot = {'notes': [], 'files': [], 'complete': True}
     if access is not None:
@@ -100,14 +126,11 @@ def dependency_snapshot(project, pending, read, private_roots=(), now=None, acce
     snapshot['rediscovery_day'] = datetime.fromtimestamp(time.time() if now is None else now, timezone.utc).date().isoformat()
     root = project.resolve()
     private_roots = [Path(p).expanduser().resolve() for p in private_roots]
-    deadline = time.monotonic() + 20
+    deadline = time.monotonic() + 60
     notes, files = {}, {}
     external = set()
     for claim in pending:
         scope, name = claim['scope'], claim['name']
-        external.update(s for s in claim.get('evidence', []) if isinstance(s, str) and '://' in s)
-        if external:
-            snapshot['complete'] = False
         check = claim.get('source_check')
         checked = valid_check(check)
         snapshot['complete'] = snapshot['complete'] and checked
@@ -124,22 +147,30 @@ def dependency_snapshot(project, pending, read, private_roots=(), now=None, acce
                 snapshot['complete'] = False
                 continue
             if key not in notes:
-                remaining = deadline - time.monotonic()
-                if len(notes) >= MAX_NOTES or remaining <= 0:
+                if len(notes) >= MAX_NOTES:
                     snapshot['complete'] = False
+                    snapshot['limit'] = 'note count'
                     continue
+                row = notes[key] = {'scope': key[0], 'name': key[1]}
                 try:
-                    current = read(*key, timeout=min(5, remaining))
-                    if not isinstance(current, dict) or current.get('scope') != key[0] or not isinstance(current.get('project'), str):
-                        raise ValueError('unavailable note metadata')
-                    if access is not None and current['project'] != access['project']:
+                    current = read_metadata(read, key, deadline)
+                    if (not isinstance(current, dict) or current.get('scope') != key[0]
+                            or current.get('name', key[1]) != key[1] or not isinstance(current.get('project'), str)):
                         raise ValueError('unavailable note metadata')
                     current = {k: current[k] for k in ('scope', 'project', 'rev', 'updated_at') if k in current}
                     if not current.get('rev') and not current.get('updated_at'):
                         raise ValueError('unversioned note metadata')
-                    notes[key] = {'scope': key[0], 'name': key[1], 'current': current}
+                    owner = current['project']
+                    if access is not None and owner != access['project']:
+                        if not owner or owner != owner.strip():
+                            raise ValueError('unknown owner')
+                        row['state'] = 'foreign'
+                    else:
+                        row['current'] = current
+                except (TimeoutError, subprocess.TimeoutExpired):
+                    row['state'] = 'deadline' if time.monotonic() >= deadline else 'timeout'
                 except (OSError, ValueError, KeyError, subprocess.SubprocessError):
-                    notes[key] = {'scope': key[0], 'name': key[1], 'state': 'unavailable'}
+                    row['state'] = 'unavailable'
             row = notes[key]
             current = row.get('current')
             if current is None:
@@ -151,10 +182,16 @@ def dependency_snapshot(project, pending, read, private_roots=(), now=None, acce
                 snapshot['complete'] = False
             if 'rev' in target and (not target['rev'] or current.get('rev') is not None and current['rev'] != target['rev']):
                 snapshot['complete'] = False
-        if checked and (access is None or expected_project):
+        if access is not None and not expected_project:
+            continue
+        external.update(s for s in claim.get('evidence', []) if isinstance(s, str) and '://' in s)
+        if external:
+            snapshot['complete'] = False
+        if checked:
             for source in check['files']:
                 path = source['path']
-                files.setdefault(path, file_state(root, path, private_roots))
+                if path not in files:
+                    files[path] = file_state(root, path, private_roots)
                 state = files[path]['state']
                 snapshot['complete'] = snapshot['complete'] and state not in ('unavailable', 'oversized')
                 if source['status'] == 'read' and state not in ('available', 'oversized') or source['status'] == 'missing' and state != 'missing':
@@ -190,7 +227,8 @@ def tool_results(events):
         if event.get('type') == 'item.completed':
             item = event.get('item', {})
             if item.get('type') == 'command_execution' and item.get('exit_code') == 0 and item.get('aggregated_output'):
-                yield 'local_file_command', {'command': item.get('command', '')}, {'isError': False}
+                yield 'local_file_command', {'command': item.get('command', '')}, {
+                    'isError': False, 'output': item['aggregated_output']}
             if item.get('type') == 'mcp_tool_call' and item.get('status') in ('completed', 'failed'):
                 args = item.get('arguments', {})
                 tool = item.get('tool', '')
@@ -219,7 +257,97 @@ def tool_results(events):
 def same_file(root, left, right):
     if '://' in left or '://' in right:
         return left == right
-    return os.path.normpath(str(root / left)) == os.path.normpath(str(root / right))
+    return os.path.normpath(evidence_path(root, left)) == os.path.normpath(evidence_path(root, right))
+
+
+def pdf_read_after_checksum(script, output, path):
+    # A checksum mentions the same path. Require a separate PDFKit invocation
+    # and its per-document page and character counts, never just a matching name.
+    if not isinstance(output, str) or not path.lower().endswith('.pdf'):
+        return False
+    parts = re.split(r'(?:\n|;|&&)\s*(?=(?:/usr/bin/)?osascript\s)', script, maxsplit=1)
+    if len(parts) != 2:
+        return False
+    args = shlex.split(parts[1])
+    if (args[1:4] != ['-l', 'JavaScript', '-e'] or path not in args[5:]
+            or not all(arg.lower().endswith('.pdf') for arg in args[5:])
+            or 'PDFKit' not in args[4] or 'PDFDocument' not in args[4] or '.string' not in args[4]):
+        return False
+    return bool(re.search(r'(?m)^' + re.escape(path) + r'[ \t]+[1-9]\d*[ \t]+[1-9]\d*(?=\s|$)', output))
+
+
+def command_read(root, command, output, path):
+    if not isinstance(command, str):
+        return False
+    try:
+        args = shlex.split(command)
+        if len(args) == 3 and args[1] in ('-c', '-lc') and Path(args[0]).name in ('sh', 'bash', 'zsh'):
+            command = args[2]
+            args = shlex.split(command)
+        if args and Path(args[0]).name in ('shasum', 'sha256sum'):
+            return pdf_read_after_checksum(command, output, path)
+    except ValueError:
+        return False
+    if not args or Path(args[0]).name in ('file', 'stat', 'ls'):
+        return False
+    if path in command:
+        return True
+    # A grouped argument alone is insufficient. Require matching per-file output.
+    if not isinstance(output, str) or '{' not in command:
+        return False
+    if Path(args[0]).name not in ('osascript', 'swift', 'python', 'python3', 'pdftotext'):
+        return False
+    for arg in args[1:]:
+        group = re.fullmatch(r'(?:\$PWD/)?([\w./-]*)\{([\w-]+(?:,[\w-]+)+)\}([.\w-]+)', arg)
+        if not group:
+            continue
+        for member in group[2].split(','):
+            candidate = group[1] + member + group[3]
+            if same_file(root, candidate, path) and re.search(
+                    r'(?m)^' + re.escape(str(root / candidate)) + r'(?=\s|$)', output):
+                return True
+    return False
+
+
+def attachment_variants(name):
+    # Literal alternatives only. Keep unsupported or oversized patterns as one reference.
+    parts = re.split(r'\{([\w-]+(?:,[\w-]+)+)\}', name)
+    if (len(parts) not in (3, 5) or '://' in name
+            or any('{' in part or '}' in part for part in parts[::2])):
+        yield name
+        return
+    groups = [part.split(',') for part in parts[1::2]]
+    if prod(map(len, groups)) > 64:
+        yield name
+        return
+    for choices in product(*groups):
+        yield parts[0] + ''.join(value + tail for value, tail in zip(choices, parts[2::2]))
+
+
+def named_attachments(text):
+    for inline, link in re.findall(r'`([^`\n]+)`|\]\(([^)\n]+)\)', text):
+        name = inline or link
+        if not re.search(r'\.(?:pdf|txt|docx|xlsx|csv|json)(?:$|[?#])', name, re.I):
+            continue
+        if inline and name.lower().endswith('.json') and re.match(r'(?:(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+|/rest/)', name):
+            continue
+        if inline and re.fullmatch(r'\.[a-z0-9]+', name, re.I):
+            continue
+        yield from attachment_variants(name)
+
+
+def attachment_accounted_for(root, name, paths):
+    # Aliases apply only to note references. Observed reads must still match the actual path.
+    if any(same_file(root, name, path) for path in paths):
+        return True
+    if '/' in name or '\\' in name:
+        return False
+    candidates = {name}
+    if name.endswith('.txt'):
+        candidates.add(name + '.gz')
+    matches = {os.path.normpath(evidence_path(root, path)) for path in paths
+               if '://' not in path and os.path.basename(path) in candidates}
+    return len(matches) == 1
 
 
 def result_text(response):
@@ -229,6 +357,36 @@ def result_text(response):
     if not isinstance(content, list):
         return ''
     return '\n'.join(c.get('text', '') for c in content if isinstance(c, dict) and c.get('type') == 'text')
+
+
+def attachment_read(project, source, state, observations):
+    path = source['path']
+    photo = Path(path).suffix.lower() in ('.jpg', '.jpeg', '.png')
+    for tool, arguments, result in observations:
+        if result.get('isError'):
+            continue
+        if tool == 'local_file_command' and not photo and command_read(project, arguments.get('command'), result.get('output'), path):
+            return True
+        args = arguments.get('args')
+        if (tool != 'local_files' or not isinstance(args, list) or len(args) < 2
+                or not isinstance(args[1], str) or not same_file(project, args[1], path)):
+            continue
+        if args[0] == 'read' and not photo:
+            return True
+        if args[0] == 'image' and photo and state.get('sha256'):
+            try:
+                receipt = json.loads(result_text(result))
+                # Codex can serialize the entire multimodal MCP response as text.
+                if isinstance(receipt, dict) and 'content' in receipt:
+                    if receipt.get('isError'):
+                        continue
+                    receipt = json.loads(result_text(receipt))
+            except ValueError:
+                continue
+            if (isinstance(receipt, dict) and isinstance(receipt.get('path'), str)
+                    and same_file(project, receipt['path'], path) and receipt.get('sha256') == state['sha256']):
+                return True
+    return False
 
 
 def discovery_denied(observations):
@@ -287,6 +445,7 @@ def source_errors(previous, result, events, project, snapshot, discovery_availab
         return errors + [f"{c['scope']}/{c['name']}#{c.get('claim_id', 'legacy')}: invalid source event log"
                          for c in [*result['pending'], *result['resolved']]]
     states = {(r['scope'], r['name']): r.get('current') for r in snapshot['notes']}
+    failures = {(r['scope'], r['name']): r['state'] for r in snapshot['notes'] if 'state' in r}
     files = {r['path']: r for r in snapshot['files']}
     for claim in [*result['pending'], *result['resolved']]:
         key = claim['scope'], claim['name'], claim.get('claim_id', 'legacy')
@@ -302,6 +461,10 @@ def source_errors(previous, result, events, project, snapshot, discovery_availab
         revisions = {(n['scope'], n['name']): n['rev'] for n in check['notes']}
         root_key = claim['scope'], claim['name']
         linked = set()
+        inventory = []
+        required_slots = set()
+        full = len(check['files']) == CHECK_SCHEMA['properties']['files']['maxItems']
+        missing_attachments = []
         allowed = snapshot.get('read_scopes', [claim['scope']])
         project_key = snapshot.get('project')
         if len(revisions) != len(check['notes']):
@@ -318,7 +481,9 @@ def source_errors(previous, result, events, project, snapshot, discovery_availab
                     or project_key is not None and current['project'] != project_key
                     or not revisions.get(note_key)
                     or current.get('rev') is not None and current['rev'] != revisions.get(note_key)):
-                errors.append(prefix + ': note revision/project not verified: ' + note_key[1])
+                reason = failures.get(note_key) or failures.get(root_key) or snapshot.get('limit')
+                errors.append(prefix + ': note revision/project not verified: ' + note_key[1]
+                              + (f' ({reason})' if reason else ''))
             if note_key[0] not in allowed or (note_key[0] != claim['scope'] and not project_key):
                 errors.append(prefix + ': note outside readable project zones')
                 continue
@@ -338,26 +503,43 @@ def source_errors(previous, result, events, project, snapshot, discovery_availab
                     errors.append(prefix + ': current revision not observed: ' + note_key[1])
             if note_key == root_key:
                 linked.update(LINK.findall(text))
-            # Exact attachment paths in inline code or Markdown are data, never new permissions.
-            paths = re.findall(r'`([^`\n]+)`|\]\(([^)\n]+)\)', text)
-            named = {p or q for p, q in paths if re.search(r'\.(?:pdf|txt|docx|xlsx|csv|json)(?:$|[?#])', p or q, re.I)}
-            if any(not any(same_file(project, name, f['path']) for f in check['files']) for name in named):
-                errors.append(prefix + ': named attachments not accounted for')
+            paths = [source['path'] for source in check['files']]
+            # Retry diagnostics can leave the review process. Keep paths and signed URLs out.
+            names = list(named_attachments(text))
+            if full and names:
+                for name in names:
+                    if attachment_accounted_for(project, name, paths):
+                        required_slots.update(i for i, path in enumerate(paths)
+                                              if attachment_accounted_for(project, name, [path]))
+                inventory.append(f'{note_key[1]} ({len(names)})')
+            missing_files = [f'{index} ({"URL" if "://" in name else "local"})'
+                             for index, name in enumerate(names, 1)
+                             if not attachment_accounted_for(project, name, paths)]
+            if missing_files:
+                detail = ', '.join(missing_files[:10])
+                if len(missing_files) > 10:
+                    detail += f', +{len(missing_files) - 10} more'
+                missing_attachments.append(prefix + ': named attachments not accounted for in ' + note_key[1]
+                              + ': references ' + detail)
+        if missing_attachments and full:
+            missing_attachments[0] += '; files full; reserve named references first: ' + ', '.join(sorted(inventory))
+            if required_slots:
+                missing_attachments[0] += f'; recheck previous files at indexes {sorted(required_slots)}'
+        errors.extend(missing_attachments)
         # Bare [[name]] links can be satisfied by one unambiguous readable
         # target. Its project, read event and revision are verified above.
-        if root_key not in expected or any(
-                (claim['scope'], name) not in expected and sum(k[1] == name for k in expected) != 1
-                for name in linked):
-            errors.append(prefix + ': direct linked notes not accounted for')
-        for source in check['files']:
+        missing = sorted(name for name in linked if (claim['scope'], name) not in expected
+                         and sum(k[1] == name for k in expected) != 1)
+        if root_key not in expected:
+            missing.insert(0, claim['name'])
+        if missing:
+            errors.append(prefix + ': direct linked notes not accounted for: ' + ', '.join(missing))
+        for index, source in enumerate(check['files']):
             state = files.get(source['path'], {}).get('state', 'unavailable')
             if source['status'] == 'read' and state not in ('available', 'oversized') or source['status'] == 'missing' and state != 'missing':
                 errors.append(prefix + ': attachment state not verified')
-            if source['status'] == 'read' and not any((t == 'local_files' and isinstance(a.get('args'), list) and len(a['args']) >= 2 and a['args'][0] == 'read'
-                    and isinstance(a['args'][1], str) and same_file(project, a['args'][1], source['path'])
-                    or t == 'local_file_command' and isinstance(a.get('command'), str) and source['path'] in a['command'])
-                    and not r.get('isError') for t, a, r in observations):
-                errors.append(prefix + ': attachment read not observed')
+            if source['status'] == 'read' and not attachment_read(project, source, files.get(source['path'], {}), observations):
+                errors.append(prefix + f': attachment read not observed: files[{index}]')
         discovery = check['discovery']
         search_project = (states.get(root_key) or {}).get('project')
         if (discovery['status'] == 'checked' and claim['kind'] != 'resolved'
@@ -374,3 +556,17 @@ def source_errors(previous, result, events, project, snapshot, discovery_availab
         if claim['kind'] == 'needs_decision' and check['outcome'] != 'owner_decision':
             errors.append(prefix + ': inaccessible evidence is an access limit, not an owner choice')
     return errors
+
+
+def retry_feedback(pending, errors):
+    """Keep validator diagnostics with the open claim, never as source evidence."""
+    result = []
+    for claim in pending:
+        item = dict(claim)
+        item.pop('retry_checks', None)
+        prefix = f"{item['scope']}/{item['name']}#{item.get('claim_id', 'legacy')}: "
+        checks = [error[len(prefix):] for error in errors if error.startswith(prefix)]
+        if checks:
+            item['retry_checks'] = checks
+        result.append(item)
+    return result
