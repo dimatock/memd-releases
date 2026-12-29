@@ -24,7 +24,7 @@ from archivarius_config import adapter_path, config_path, load_config, local_pat
 from archivarius_stages import stage_plan, stage_context, save_stage_result
 from archivarius_files import checkout_path, evidence_directories
 from archivarius_schedule import runner_evidence
-from archivarius_dependencies import CHECK_SCHEMA, dependency_snapshot, retry_feedback, source_errors, stable_dependencies, valid_check
+from archivarius_dependencies import CHECK_SCHEMA, dependency_snapshot, read_metadata, retry_feedback, source_errors, stable_dependencies, valid_check
 from archivarius_recall import SCOPE, atomic_text, command, due_scopes, growth_due, question_key, question_set, recall_inventory, update_scopes, valid_question
 
 
@@ -124,18 +124,18 @@ def daily_findings(previous, current):
 
     known = {key(item) for item in previous}
     fresh = [item for item in current if key(item) not in known]
-    return fresh, len(current) - len(fresh)
+    return fresh, {finding_key(item) for item in current if key(item) in known}
 
 
 def notification_text(lines, changes=None):
-    carried = 0
+    carried = set()
     entries = []
     for index, line in enumerate(lines):
         project, _, summary = line.partition(": ")
         daily = (changes or {}).get(index)
         if daily is not None:
             fresh, remaining = daily
-            carried += remaining
+            carried.update(remaining)
             if summary.startswith(SUMMARY_PREFIX):
                 summary = audit_summary(summary, fresh)
         if summary == "очередь проекта пуста":
@@ -174,7 +174,7 @@ def notification_text(lines, changes=None):
     title = f"Архивариус memd {'рабочий' if CONTOUR == 'work' else 'личный'} · " + datetime.now().strftime("%d.%m.%Y")
     body = "\n".join("• " + item for item in entries)
     if carried:
-        body += f"\n\nПрежних открытых замечаний в этом обходе — {carried}"
+        body += f"\n\nПрежних открытых замечаний в этом обходе — {len(carried)}"
     return f"{title}\n\n{body}\n\nОтчёты: {OUT}"
 
 
@@ -482,14 +482,16 @@ def contract_key(project):
 
 def note_owner(project, scope, name):
     # Queue rows have a zone but no project. Never infer ownership from a path.
-    try:
+    def read(scope, name, timeout):
         output = subprocess.run([str(memctl_path()), "versions", name, "--scope", scope, "--json"],
-                                cwd=project, capture_output=True, text=True, timeout=5, check=True).stdout
-        data = json.loads(output)
-        current = data.get("current") if isinstance(data, dict) else None
-    except (OSError, ValueError, subprocess.SubprocessError):
+                                cwd=project, capture_output=True, text=True, timeout=timeout, check=True).stdout
+        return json.loads(output)
+
+    data = read_metadata(read, (scope, name), time.monotonic() + 45)
+    if not isinstance(data, dict) or data.get("scope", scope) != scope or data.get("name", name) != name:
         return None
-    if isinstance(current, dict) and current.get("scope") == scope:
+    current = data.get("current")
+    if isinstance(current, dict) and current.get("scope") == scope and current.get("name", name) == name:
         owner = current.get("project")
         if isinstance(owner, str) and owner == owner.strip():
             return owner
@@ -564,15 +566,24 @@ class PersonalRoutes:
         elif not self.scopes[scope] and not self.permits(scope):
             self.reasons[key] = "не подтверждены права на зону"
             return None
-        if key not in self.metadata:
-            self.metadata[key] = note_owner(self.connection, scope, name)
-        owner = self.metadata[key]
+        owner = self.metadata.get(key)
+        if owner is None:
+            try:
+                owner = note_owner(self.connection, scope, name)
+            except (subprocess.TimeoutExpired, TimeoutError):
+                self.reasons[key] = "тайм-аут чтения версии после повтора"
+                return None
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                self.reasons[key] = f"ошибка чтения версии ({type(error).__name__})"
+                return None
+            if owner is None:
+                self.reasons[key] = "не удалось подтвердить метаданные текущей заметки"
+                return None
+            self.metadata[key] = owner
         targets = self.owners.get((scope, owner), [])
         if len(targets) == 1:
             return targets[0]
-        if owner is None:
-            self.reasons[key] = "не удалось подтвердить метаданные текущей заметки"
-        elif targets:
+        if targets:
             self.reasons[key] = "одна пара проект/зона указана в нескольких папках"
         elif not self.server:
             self.reasons[key] = "нет точного совпадения проекта и зоны"
@@ -596,7 +607,14 @@ class PersonalRoutes:
         return self.reasons[item["scope"], item["name"]]
 
 
-def route_queue(projects, server, routes=None):
+def unmatched_line(item):
+    def identifier(value):
+        return value if re.fullmatch(r"[a-zA-Z0-9_.:-]{1,160}", str(value)) else "?"
+    return (f"Не проверено: {identifier(item['scope'])}/{identifier(item['name'])} "
+            f"rev {identifier(item['rev'])} — {item['reason']}")
+
+
+def route_queue(projects, server, routes=None, include_reason=False):
     routes = routes or PersonalRoutes(projects, server)
     queues = {project: [] for project in projects}
     outside = []
@@ -608,7 +626,7 @@ def route_queue(projects, server, routes=None):
         if target:
             queues.setdefault(target, []).append(item)
         elif server or not routes.metadata.get((scope, item["name"])):
-            outside.append(item)
+            outside.append(dict(item, reason=routes.reason(item)) if include_reason else item)
     return queues, outside
 
 
@@ -913,8 +931,9 @@ def run_project(project, token, check, all_projects, personal, model, effort, in
     needs_handoff = not check and bool(stage_id or stage["inputs"])
     unmatched = []
     if access is not None and phase == "personal" and not check:
-        routed, unmatched = route_queue([project], False)
+        routed, unmatched = route_queue([project], False, None, True)
         assigned = routed[project]
+    blocked = {(i["scope"], i["name"]) for i in unmatched}
     project_only = assigned is not None
     items, fingerprint, _, keys = queue_state(project, phase, assigned)
     # New source access or instructions must revisit pending notes in every contour.
@@ -928,6 +947,8 @@ def run_project(project, token, check, all_projects, personal, model, effort, in
     slug = hashlib.sha256(key.encode()).hexdigest()[:16]
     pending_path = STATE / f"pending-{slug}.json"
     pending = read_pending(pending_path)
+    if blocked:
+        deferred = [*deferred, *(c for c in pending if (c["scope"], c["name"]) in blocked)]
     if deferred:
         pending = [claim for claim in pending if claim not in deferred]
     legacy_path = STATE / f"legacy-{slug}.txt"
@@ -976,7 +997,7 @@ def run_project(project, token, check, all_projects, personal, model, effort, in
             if saved is not None:
                 phase_results[stage_id] = saved
             return f"{label}: очередь без изменений{pending_summary}", personal, True
-    if project_only and not items and not pending and not legacy_findings and not needs_handoff:
+    if project_only and not unmatched and not items and not pending and not legacy_findings and not needs_handoff:
         return f"{label}: очередь проекта пуста", personal, True
     # Old launch stamps are scheduling progress, never proof that a pending note was reviewed.
     if (not check and not project_only and not all_projects and not needs_handoff and not pending
@@ -1042,6 +1063,7 @@ def run_project(project, token, check, all_projects, personal, model, effort, in
             prompt += "Dependency metadata (not primary evidence; incomplete means access/coverage limits): " + json.dumps(dependencies, ensure_ascii=False) + "\n"
             prompt += "Persisted open claims (retain even when the note left the queue): " + json.dumps(pending, ensure_ascii=False) + "\n"
         if context:
+            prompt += "Report ok for this stage only. An incomplete input is not itself a failure of this stage. "
             prompt += "Earlier-stage findings (including partial results and saved decisions after unchanged-queue skips): " + json.dumps(context, ensure_ascii=False) + "\n"
             prompt += "complete=false means an earlier audit stage is unfinished; retain its findings without treating the whole audit as successful. "
             prompt += "This is context for matching claims, not another queue or primary evidence. Check current note/revision. Carry fully closed earlier-stage claims into resolved; do not reopen without a separate basis. Keep other earlier pending claims under the same scope/name: partial closure does not close a note. New evidence or a different unreviewed claim can justify reopening; return reopened with scope/name and reason identifying the difference, source, and date. Otherwise reopened=[]; previous uncertainty alone is no new basis. "
@@ -1145,11 +1167,12 @@ def run_project(project, token, check, all_projects, personal, model, effort, in
             if retained:
                 lines.insert(0, "Исправление к отчёту. Закрытие отклонено из-за непроверенных ссылок. "
                              "Остаются открытыми " + ", ".join(retained) + ".")
-        if deferred or foreign:
+        if deferred or foreign or blocked:
+            excluded = outside | blocked
             held = {finding_key(item) for item in deferred}
             for field in ("pending", "resolved"):
                 result[field] = [item for item in result[field] if finding_key(item) not in held
-                                 and (item["scope"], item["name"]) not in outside]
+                                 and (item["scope"], item["name"]) not in excluded]
         post_reads = {}
         checked = [c for c in [*result["pending"], *result["resolved"]] if c.get("source_check") is not None]
         checked_dependencies = pending_dependencies(project, checked, post_reads, access, connection)
@@ -1157,7 +1180,8 @@ def run_project(project, token, check, all_projects, personal, model, effort, in
                                   discovery_available=True)
         if unmatched:
             result["ok"] = False
-            lines.insert(0, f"Частичная проверка: не подтверждён проект записей очереди ({len(unmatched)}).")
+            lines[:0] = [f"Частичная проверка: не подтверждён проект записей очереди ({len(unmatched)}).",
+                         *(unmatched_line(item) for item in unmatched)]
         if access is not None and any((c.get("source_check") or {}).get("outcome") == "unavailable"
                                       for c in result["pending"]):
             result["ok"] = False
@@ -1204,7 +1228,13 @@ def run_project(project, token, check, all_projects, personal, model, effort, in
         if missing:
             return f"{label}: полные проверки не подтверждены ({', '.join(sorted(missing))}), см. {report}", personal, False
     if not result["ok"] or not lines or not lines[-1].startswith(SUMMARY_PREFIX):
-        return f"{label}: проверка не завершена, см. {report}", personal, False
+        failure = "проверка не завершена"
+        if unmatched:
+            failure += f", не подтверждён проект записей очереди ({len(unmatched)})"
+        if phase == "common" and context and not context["complete"]:
+            source = "личной фазы" if "personal" in context["stages"] else "предыдущего этапа"
+            failure += f", получены неполные результаты {source}"
+        return f"{label}: {failure}, см. {report}", personal, False
     if not check:
         if result.get("legacy_complete") or not legacy_findings:
             legacy_done.write_text(str(report) + "\n")
